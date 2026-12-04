@@ -1,0 +1,699 @@
+// P3 FrontDesk & LineSkip — data model (Technical Documentation §4)
+//
+// Conventions
+// - Every tenant-owned table has a non-null tenant_id and its indexes start with tenant_id.
+// - All IDs are UUIDs; all instants are timestamptz in UTC.
+// - Prices are integer kobo (₦10,000 = 1_000_000).
+// - Hotel nights are plain `date` values, never timestamps.
+//
+// Constraints Prisma cannot express (exclusion constraint, room-night capacity trigger,
+// partial unique indexes) live in the SQL of the init migration. See
+// prisma/migrations/*_init/migration.sql — the "Hand-written constraints" section.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Enums ───────────────────────────
+
+enum Vertical {
+  hotel
+  salon
+  clinic
+  general_sme
+}
+
+enum TenantStatus {
+  onboarding
+  active
+  suspended
+}
+
+enum Role {
+  owner
+  manager
+  staff
+}
+
+enum ResourceType {
+  room_category
+  staff
+  chair
+  consult_slot
+}
+
+enum Channel {
+  whatsapp
+  web
+}
+
+enum ConversationMode {
+  AI
+  HUMAN
+}
+
+enum ConversationStatus {
+  open
+  closed
+}
+
+enum MessageDirection {
+  in
+  out
+}
+
+enum MessageSender {
+  customer
+  ai
+  staff
+  system
+}
+
+enum MessageType {
+  text
+  audio
+  interactive
+  template
+  image
+  other
+}
+
+enum MessageStatus {
+  received
+  queued
+  sent
+  delivered
+  read
+  failed
+}
+
+enum BookingStatus {
+  CONFIRMED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum BookingSource {
+  whatsapp
+  web
+  staff
+}
+
+enum TicketStatus {
+  WAITING
+  CALLED
+  SERVING
+  DONE
+  NO_SHOW
+  CANCELLED
+}
+
+enum TicketChannel {
+  whatsapp
+  web
+  staff
+}
+
+enum NotificationChannel {
+  whatsapp_template
+  whatsapp_text
+  sms
+}
+
+enum NotificationStatus {
+  pending
+  processing
+  sent
+  failed
+  cancelled
+}
+
+enum LeadStatus {
+  new
+  contacted
+  converted
+  closed
+}
+
+// ─────────────────────── Tenants and staff ───────────────────────
+
+model Tenant {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String       @unique
+  vertical  Vertical
+  timezone  String       @default("Africa/Lagos")
+  currency  String       @default("NGN")
+  status    TenantStatus @default(onboarding)
+  plan      String       @default("pilot")
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  settings             TenantSettings?
+  integrations         TenantIntegrations?
+  memberships          Membership[]
+  invites              Invite[]
+  resources            Resource[]
+  services             Service[]
+  resourceServices     ResourceService[]
+  ratePlans            RatePlan[]
+  availabilityRules    AvailabilityRule[]
+  blackouts            Blackout[]
+  kbArticles           KbArticle[]
+  customers            Customer[]
+  conversations        Conversation[]
+  messages             Message[]
+  bookings             Booking[]
+  roomNights           RoomNight[]
+  queueTickets         QueueTicket[]
+  notifications        Notification[]
+  leads                Lead[]
+  auditLogs            AuditLog[]
+
+  @@map("tenants")
+}
+
+model TenantSettings {
+  tenantId                String   @id @map("tenant_id") @db.Uuid
+  /// { mon: [{ open: "09:00", close: "18:00" }], ... } in tenant local time
+  businessHours           Json     @default("{}") @map("business_hours")
+  address                 String?
+  city                    String?
+  logoUrl                 String?  @map("logo_url")
+  brandColor              String?  @map("brand_color")
+  ownerAlertPhone         String?  @map("owner_alert_phone")
+  handoffKeywords         String[] @default([]) @map("handoff_keywords")
+  handoffAutoReleaseHours Int      @default(12) @map("handoff_auto_release_hours")
+  aiTone                  String   @default("friendly") @map("ai_tone")
+  bookingLeadTimeMin      Int      @default(60) @map("booking_lead_time_min")
+  noShowAfterMin          Int      @default(30) @map("no_show_after_min")
+  cancellationPolicyText  String?  @map("cancellation_policy_text")
+  // Hotels
+  checkInTime             String   @default("14:00") @map("check_in_time")
+  checkOutTime            String   @default("12:00") @map("check_out_time")
+  // LineSkip queue (§9.4)
+  queueEnabled            Boolean  @default(false) @map("queue_enabled")
+  queuePaused             Boolean  @default(false) @map("queue_paused")
+  /// { mon: [{ open, close }], ... } — separate from booking hours
+  queueHours              Json     @default("{}") @map("queue_hours")
+  queueDailyCap           Int      @default(60) @map("queue_daily_cap")
+  queueAlmostTurnAhead    Int      @default(3) @map("queue_almost_turn_ahead")
+  queueNoShowGraceMin     Int      @default(5) @map("queue_no_show_grace_min")
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("tenant_settings")
+}
+
+model TenantIntegrations {
+  tenantId          String   @id @map("tenant_id") @db.Uuid
+  /// How inbound webhooks find the tenant
+  waPhoneNumberId   String?  @unique @map("wa_phone_number_id")
+  waWabaId          String?  @map("wa_waba_id")
+  /// AES-256-GCM ciphertext — never returned by the API
+  waAccessTokenEnc  String?  @map("wa_access_token_enc")
+  waDisplayPhone    String?  @map("wa_display_phone")
+  termiiSenderId    String?  @map("termii_sender_id")
+  /// Set once the utility templates (§6.5) are approved in Meta Business Manager
+  waTemplatesEnabled Boolean @default(false) @map("wa_templates_enabled")
+  waTemplateLang    String   @default("en") @map("wa_template_lang")
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("tenant_integrations")
+}
+
+model User {
+  id              String   @id @default(uuid()) @db.Uuid
+  email           String   @unique
+  passwordHash    String   @map("password_hash")
+  name            String
+  phone           String?
+  /// P3 Hub staff; sits outside tenants (§5)
+  isPlatformAdmin Boolean  @default(false) @map("is_platform_admin")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships           Membership[]
+  refreshTokens         RefreshToken[]
+  assignedConversations Conversation[]
+  auditLogs             AuditLog[]
+  invitesSent           Invite[]
+
+  @@map("users")
+}
+
+model Membership {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  role      Role
+  /// Staff on duty count towards LineSkip `active_servers`
+  onDuty    Boolean  @default(false) @map("on_duty")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+/// Refresh tokens are stored hashed so they can be revoked and rotated (§5).
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  /// Token family — reuse of a rotated token revokes the whole family
+  familyId   String    @map("family_id") @db.Uuid
+  /// Business the session is working in (carried across rotations)
+  tenantId   String?   @map("tenant_id") @db.Uuid
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  userAgent  String?   @map("user_agent")
+  ip         String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model Invite {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  email       String
+  role        Role
+  tokenHash   String    @unique @map("token_hash")
+  invitedById String    @map("invited_by_id") @db.Uuid
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  acceptedAt  DateTime? @map("accepted_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invitedBy User   @relation(fields: [invitedById], references: [id])
+
+  @@index([tenantId, email])
+  @@map("invites")
+}
+
+// ─────────────────────────── Catalog ───────────────────────────
+
+model Resource {
+  id          String       @id @default(uuid()) @db.Uuid
+  tenantId    String       @map("tenant_id") @db.Uuid
+  type        ResourceType
+  name        String
+  description String?
+  /// Rooms only: how many rooms of this category exist
+  totalUnits  Int?         @map("total_units")
+  /// Max guests (rooms) or parallel customers
+  capacity    Int?
+  isActive    Boolean      @default(true) @map("is_active")
+  photos      Json         @default("[]")
+  /// Optional link to a staff login
+  userId      String?      @map("user_id") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resourceServices  ResourceService[]
+  ratePlans         RatePlan[]
+  availabilityRules AvailabilityRule[]
+  blackouts         Blackout[]
+  bookings          Booking[]
+  roomNights        RoomNight[]
+
+  @@index([tenantId, type])
+  @@map("resources")
+}
+
+model Service {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  name            String
+  description     String?
+  category        String?
+  priceKobo       Int      @map("price_kobo")
+  durationMinutes Int      @map("duration_minutes")
+  bufferMinutes   Int      @default(0) @map("buffer_minutes")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resourceServices ResourceService[]
+  bookings         Booking[]
+  queueTickets     QueueTicket[]
+
+  @@index([tenantId, isActive])
+  @@map("services")
+}
+
+/// Which stylist / chair / slot does which service
+model ResourceService {
+  id         String @id @default(uuid()) @db.Uuid
+  tenantId   String @map("tenant_id") @db.Uuid
+  resourceId String @map("resource_id") @db.Uuid
+  serviceId  String @map("service_id") @db.Uuid
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  service  Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, resourceId, serviceId])
+  @@index([tenantId, serviceId])
+  @@map("resource_services")
+}
+
+/// Hotel prices per night, incl. weekend or seasonal rates
+model RatePlan {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  resourceId       String    @map("resource_id") @db.Uuid
+  name             String
+  nightlyPriceKobo Int       @map("nightly_price_kobo")
+  validFrom        DateTime? @map("valid_from") @db.Date
+  validTo          DateTime? @map("valid_to") @db.Date
+  /// ISO weekdays 1 (Mon) … 7 (Sun); empty = every day
+  weekdays         Int[]     @default([])
+  /// Higher wins when several plans match a night
+  priority         Int       @default(0)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, resourceId])
+  @@map("rate_plans")
+}
+
+/// Working hours per staff / chair, in tenant local time
+model AvailabilityRule {
+  id         String @id @default(uuid()) @db.Uuid
+  tenantId   String @map("tenant_id") @db.Uuid
+  resourceId String @map("resource_id") @db.Uuid
+  /// ISO weekday 1 (Mon) … 7 (Sun)
+  weekday    Int    @db.SmallInt
+  /// "HH:mm"
+  startTime  String @map("start_time")
+  endTime    String @map("end_time")
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, resourceId, weekday])
+  @@map("availability_rules")
+}
+
+/// Holidays, staff leave, rooms out of service. resource_id null = whole business.
+model Blackout {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  resourceId String?  @map("resource_id") @db.Uuid
+  startsAt   DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt     DateTime @map("ends_at") @db.Timestamptz(3)
+  reason     String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resource Resource? @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, startsAt])
+  @@map("blackouts")
+}
+
+/// FAQ for the AI. An optional pgvector `embedding` column can be added later
+/// (the postgres image ships pgvector).
+model KbArticle {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  title     String
+  body      String
+  tags      String[] @default([])
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, isActive])
+  @@map("kb_articles")
+}
+
+// ─────────────────── Customers and conversations ───────────────────
+
+model Customer {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  phoneE164       String   @map("phone_e164")
+  name            String?
+  email           String?
+  notes           String?
+  optInSms        Boolean  @default(true) @map("opt_in_sms")
+  optInMarketing  Boolean  @default(false) @map("opt_in_marketing")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+  bookings      Booking[]
+  queueTickets  QueueTicket[]
+  notifications Notification[]
+  leads         Lead[]
+
+  @@unique([tenantId, phoneE164])
+  @@map("customers")
+}
+
+model Conversation {
+  id                    String             @id @default(uuid()) @db.Uuid
+  tenantId              String             @map("tenant_id") @db.Uuid
+  customerId            String             @map("customer_id") @db.Uuid
+  channel               Channel
+  mode                  ConversationMode   @default(AI)
+  status                ConversationStatus @default(open)
+  assignedUserId        String?            @map("assigned_user_id") @db.Uuid
+  handoffReason         String?            @map("handoff_reason")
+  handoffAt             DateTime?          @map("handoff_at") @db.Timestamptz(3)
+  lastStaffReplyAt      DateTime?          @map("last_staff_reply_at") @db.Timestamptz(3)
+  /// Drives the WhatsApp 24-hour window (§6.5)
+  lastCustomerMessageAt DateTime?          @map("last_customer_message_at") @db.Timestamptz(3)
+  lastMessageAt         DateTime           @default(now()) @map("last_message_at") @db.Timestamptz(3)
+  /// One-line summary of history older than the last 20 messages (§7.3)
+  summary               String?
+  createdAt             DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer     Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  assignedUser User?     @relation(fields: [assignedUserId], references: [id], onDelete: SetNull)
+  messages     Message[]
+
+  @@index([tenantId, lastMessageAt])
+  @@index([tenantId, mode])
+  @@index([tenantId, customerId])
+  @@map("conversations")
+}
+
+model Message {
+  id             String           @id @default(uuid()) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  conversationId String           @map("conversation_id") @db.Uuid
+  direction      MessageDirection
+  sender         MessageSender
+  senderUserId   String?          @map("sender_user_id") @db.Uuid
+  type           MessageType
+  body           String?
+  transcript     String?
+  /// Raw media reference (WhatsApp media id or storage key)
+  mediaRef       String?          @map("media_ref")
+  templateName   String?          @map("template_name")
+  waMessageId    String?          @unique @map("wa_message_id")
+  status         MessageStatus    @default(received)
+  error          String?
+  /// Every tool call + result, so staff can see why the AI said something (§7.4)
+  toolCalls      Json?            @map("tool_calls")
+  /// LLM token usage for this turn, for per-tenant AI cost tracking (§13)
+  tokensIn       Int?             @map("tokens_in")
+  tokensOut      Int?             @map("tokens_out")
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, conversationId, createdAt])
+  @@map("messages")
+}
+
+/// DB side of webhook idempotency (§6.3). Not tenant-scoped.
+model ProcessedEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  source      String
+  eventKey    String   @map("event_key")
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(3)
+
+  @@unique([source, eventKey])
+  @@map("processed_events")
+}
+
+// ─────────────────────── Bookings and queue ───────────────────────
+
+model Booking {
+  id           String        @id @default(uuid()) @db.Uuid
+  tenantId     String        @map("tenant_id") @db.Uuid
+  /// e.g. P3-7K2Q
+  refCode      String        @map("ref_code")
+  customerId   String        @map("customer_id") @db.Uuid
+  resourceId   String        @map("resource_id") @db.Uuid
+  serviceId    String?       @map("service_id") @db.Uuid
+  /// Time-slot bookings. ends_at includes the buffer.
+  startsAt     DateTime?     @map("starts_at") @db.Timestamptz(3)
+  endsAt       DateTime?     @map("ends_at") @db.Timestamptz(3)
+  /// Hotel bookings: [check_in_date, check_out_date)
+  checkInDate  DateTime?     @map("check_in_date") @db.Date
+  checkOutDate DateTime?     @map("check_out_date") @db.Date
+  units        Int           @default(1)
+  guests       Int?
+  status       BookingStatus @default(CONFIRMED)
+  /// Quoted price, computed server-side
+  totalKobo    Int           @map("total_kobo")
+  source       BookingSource
+  notes        String?
+  /// Hash of the signed token used for /b/{slug}/booking/{ref}?t=
+  accessTokenHash String?    @map("access_token_hash")
+  cancelledAt  DateTime?     @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason String?       @map("cancel_reason")
+  rescheduledFromId String?  @map("rescheduled_from_id") @db.Uuid
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+  service  Service? @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, refCode])
+  @@index([tenantId, resourceId, startsAt])
+  @@index([tenantId, checkInDate])
+  @@index([tenantId, customerId])
+  @@map("bookings")
+}
+
+/// Nightly inventory for hotels (§8.1). Capacity (units_booked <= resources.total_units)
+/// is enforced by the trigger room_nights_capacity_check in the init migration.
+model RoomNight {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  resourceId  String   @map("resource_id") @db.Uuid
+  date        DateTime @db.Date
+  unitsBooked Int      @default(0) @map("units_booked")
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, resourceId, date])
+  @@map("room_nights")
+}
+
+model QueueTicket {
+  id           String        @id @default(uuid()) @db.Uuid
+  tenantId     String        @map("tenant_id") @db.Uuid
+  serviceId    String?       @map("service_id") @db.Uuid
+  customerId   String        @map("customer_id") @db.Uuid
+  /// Tenant-local date; ticket numbers reset daily
+  queueDate    DateTime      @map("queue_date") @db.Date
+  /// e.g. A001
+  ticketNo     String        @map("ticket_no")
+  status       TicketStatus  @default(WAITING)
+  positionHint Int?          @map("position_hint")
+  channel      TicketChannel
+  requeued     Boolean       @default(false)
+  accessTokenHash String?    @map("access_token_hash")
+  joinedAt     DateTime      @default(now()) @map("joined_at") @db.Timestamptz(3)
+  calledAt     DateTime?     @map("called_at") @db.Timestamptz(3)
+  servedAt     DateTime?     @map("served_at") @db.Timestamptz(3)
+  doneAt       DateTime?     @map("done_at") @db.Timestamptz(3)
+  almostTurnAlertSent Boolean @default(false) @map("almost_turn_alert_sent")
+  smsAlertSent Boolean       @default(false) @map("sms_alert_sent")
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  service  Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, queueDate, ticketNo])
+  @@index([tenantId, status, joinedAt])
+  @@map("queue_tickets")
+}
+
+model Notification {
+  id           String              @id @default(uuid()) @db.Uuid
+  tenantId     String              @map("tenant_id") @db.Uuid
+  customerId   String?             @map("customer_id") @db.Uuid
+  channel      NotificationChannel
+  templateName String?             @map("template_name")
+  /// What triggered it, e.g. booking_reminder_24h:{bookingId} — unique to stop duplicates
+  dedupeKey    String?             @map("dedupe_key")
+  payload      Json                @default("{}")
+  status       NotificationStatus  @default(pending)
+  scheduledFor DateTime            @default(now()) @map("scheduled_for") @db.Timestamptz(3)
+  sentAt       DateTime?           @map("sent_at") @db.Timestamptz(3)
+  error        String?
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, dedupeKey])
+  @@index([status, scheduledFor])
+  @@map("notifications")
+}
+
+/// Captured by the `capture_lead` AI tool (clinic, general_sme)
+model Lead {
+  id            String     @id @default(uuid()) @db.Uuid
+  tenantId      String     @map("tenant_id") @db.Uuid
+  customerId    String     @map("customer_id") @db.Uuid
+  name          String
+  need          String
+  preferredTime String?    @map("preferred_time")
+  status        LeadStatus @default(new)
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("leads")
+}
+
+/// tenant_id is nullable so platform super-admin actions are logged too (§5).
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String?  @map("tenant_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String
+  entity      String
+  entityId    String?  @map("entity_id")
+  diff        Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  actorUser User?   @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@map("audit_logs")
+}

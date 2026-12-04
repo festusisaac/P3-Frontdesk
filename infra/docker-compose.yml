@@ -1,0 +1,125 @@
+# Production stack — one Ubuntu 24.04 VPS (§14).
+# Always run through the wrapper so ../.env is used for both env_file and ${VAR} interpolation:
+#   infra/scripts/compose.sh up -d
+name: p3-frontdesk
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+x-api-env: &api-env
+  env_file: ../.env
+  environment:
+    NODE_ENV: production
+    DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+    REDIS_URL: redis://redis:6379
+
+services:
+  postgres:
+    # postgres:16 + pgvector (optional KB embeddings)
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    env_file: ../.env
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [backend]
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      retries: 10
+    logging: *logging
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+    logging: *logging
+
+  api:
+    image: ${IMAGE_REGISTRY:-ghcr.io/p3hub}/p3-api:${IMAGE_TAG:-latest}
+    build: { context: .., dockerfile: apps/api/Dockerfile }
+    restart: unless-stopped
+    <<: *api-env
+    expose: ["3001"]
+    networks: [backend, edge]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3001/api/health').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      start_period: 20s
+    logging: *logging
+
+  # Same image as api; a burst of WhatsApp traffic or slow AI calls never slows the API (§14)
+  worker:
+    image: ${IMAGE_REGISTRY:-ghcr.io/p3hub}/p3-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    <<: *api-env
+    networks: [backend, edge]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    logging: *logging
+
+  web:
+    image: ${IMAGE_REGISTRY:-ghcr.io/p3hub}/p3-web:${IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+    restart: unless-stopped
+    env_file: ../.env
+    environment: { NODE_ENV: production }
+    expose: ["3000"]
+    networks: [edge]
+    logging: *logging
+
+  nginx:
+    image: nginx:stable
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      API_DOMAIN: ${API_DOMAIN}
+    volumes:
+      # *.template files are rendered with envsubst into /etc/nginx/conf.d at start-up
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/snippets:/etc/nginx/snippets:ro
+      - certs:/etc/letsencrypt:ro
+      - certbot-www:/var/www/certbot:ro
+    # Reload every 6h so renewed certificates are picked up
+    command: ["/bin/sh", "-c", "while :; do sleep 6h; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+    networks: [edge]
+    depends_on: [api, web]
+    logging: *logging
+
+  certbot:
+    image: certbot/certbot:latest
+    restart: unless-stopped
+    volumes:
+      - certs:/etc/letsencrypt
+      - certbot-www:/var/www/certbot
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"]
+    networks: [edge]
+    logging: *logging
+
+networks:
+  # Postgres and Redis live only here — no internet, no published ports (§13)
+  backend: { internal: true }
+  edge: {}
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  certs: {}
+  certbot-www: {}

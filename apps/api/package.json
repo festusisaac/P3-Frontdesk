@@ -1,0 +1,93 @@
+{
+  "name": "@p3/api",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "nest build",
+    "dev": "concurrently -k -n tsc,api,worker -c gray,cyan,magenta \"tsc -p tsconfig.build.json --watch --preserveWatchOutput\" \"node --watch dist/main.js\" \"node --watch dist/worker.js\"",
+    "start": "node dist/main.js",
+    "start:worker": "node dist/worker.js",
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "jest",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "dotenv -e ../../.env -- prisma migrate dev",
+    "prisma:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "prisma:studio": "dotenv -e ../../.env -- prisma studio",
+    "prisma:seed": "dotenv -e ../../.env -- ts-node prisma/seed.ts",
+    "postinstall": "prisma generate",
+    "test:db": "dotenv -e ../../.env -- jest --config jest.db.config.js --runInBand",
+    "predev": "nest build"
+  },
+  "prisma": {
+    "seed": "ts-node prisma/seed.ts"
+  },
+  "jest": {
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
+    "rootDir": "src",
+    "testRegex": ".*[.]spec[.]ts$",
+    "transform": {
+      "^.+[.]ts$": "ts-jest"
+    },
+    "testEnvironment": "node"
+  },
+  "dependencies": {
+    "@bull-board/api": "^6",
+    "@bull-board/express": "^6",
+    "@bull-board/nestjs": "^6",
+    "@nest-lab/throttler-storage-redis": "^1.2.0",
+    "@nestjs/bullmq": "^11",
+    "@nestjs/common": "^11",
+    "@nestjs/config": "^4",
+    "@nestjs/core": "^11",
+    "@nestjs/jwt": "^11",
+    "@nestjs/platform-express": "^11",
+    "@nestjs/platform-socket.io": "^11",
+    "@nestjs/swagger": "^11",
+    "@nestjs/throttler": "^6",
+    "@nestjs/websockets": "^11",
+    "@p3/shared": "workspace:^",
+    "@prisma/client": "^6",
+    "@sentry/node": "^11.23.0",
+    "@socket.io/redis-adapter": "^8.3.0",
+    "@socket.io/redis-emitter": "^5.1.0",
+    "argon2": "^0.45.2",
+    "bullmq": "^5",
+    "cookie-parser": "^1.4.7",
+    "date-fns": "^4",
+    "date-fns-tz": "^3",
+    "express-basic-auth": "^1.2.1",
+    "helmet": "^8.3.0",
+    "ioredis": "^5",
+    "nestjs-pino": "^4",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "socket.io": "^4",
+    "zod": "^3.25.76",
+    "prisma": "^6"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11",
+    "@nestjs/schematics": "^11",
+    "@nestjs/testing": "^11",
+    "@p3/config": "workspace:^",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5",
+    "@types/jest": "^29",
+    "@types/node": "^22",
+    "concurrently": "^10.1.0",
+    "dotenv-cli": "^11.1.0",
+    "eslint": "^9",
+    "jest": "^29",
+    "pino-pretty": "^13.2.0",
+    "ts-jest": "^29",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.9.3"
+  }
+}

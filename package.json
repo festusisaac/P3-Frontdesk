@@ -1,0 +1,26 @@
+{
+  "name": "p3-frontdesk",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "infra:up": "docker compose -f infra/docker-compose.dev.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.dev.yml down",
+    "db:migrate": "pnpm --filter @p3/api prisma:migrate",
+    "db:deploy": "pnpm --filter @p3/api prisma:deploy",
+    "db:studio": "pnpm --filter @p3/api prisma:studio",
+    "db:seed": "pnpm --filter @p3/api prisma:seed"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.13",
+    "typescript": "~5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@prisma/client", "@prisma/engines", "prisma", "argon2", "@nestjs/core", "esbuild", "sharp", "msgpackr-extract", "@tailwindcss/oxide", "unrs-resolver"]
+  }
+}
