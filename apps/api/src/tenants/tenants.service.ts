@@ -1,0 +1,196 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma, Role } from '@prisma/client';
+import { addDays } from 'date-fns';
+import { z } from 'zod';
+import { inviteSchema, updateMemberSchema, updateTenantSchema, whatsappIntegrationSchema } from '@p3/shared';
+import { AuditService } from '../common/audit.service';
+import { EncryptionService, randomToken, sha256 } from '../common/crypto/encryption.service';
+import { AppError } from '../common/filters/all-exceptions.filter';
+import { PrismaService } from '../common/prisma/prisma.service';
+import { TenantContext } from '../common/tenant/tenant-context';
+import { AppConfig } from '../config/app-config';
+import { WhatsAppApiError, WhatsAppClient } from '../whatsapp/whatsapp.client';
+
+/** Business profile, settings, integrations and team (§5, §12 Admin). */
+@Injectable()
+export class TenantsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly crypto: EncryptionService,
+    private readonly wa: WhatsAppClient,
+    private readonly audit: AuditService,
+    private readonly cfg: AppConfig,
+  ) {}
+
+  async get() {
+    const id = TenantContext.requireTenantId();
+    const tenant = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id } });
+    const settings = await this.prisma.db.tenantSettings.findUnique({ where: { tenantId: id } });
+    const i = await this.prisma.db.tenantIntegrations.findUnique({ where: { tenantId: id } });
+    return {
+      ...tenant,
+      settings,
+      // Never return the access token (§13)
+      integrations: {
+        whatsappConnected: !!(i?.waPhoneNumberId && i.waAccessTokenEnc),
+        waPhoneNumberId: i?.waPhoneNumberId ?? null,
+        waWabaId: i?.waWabaId ?? null,
+        waDisplayPhone: i?.waDisplayPhone ?? null,
+        waTemplatesEnabled: i?.waTemplatesEnabled ?? false,
+        waTemplateLang: i?.waTemplateLang ?? 'en',
+        termiiSenderId: i?.termiiSenderId ?? null,
+      },
+      publicUrl: `${this.cfg.get('APP_URL')}/b/${tenant.slug}`,
+    };
+  }
+
+  async update(input: z.infer<typeof updateTenantSchema>) {
+    const id = TenantContext.requireTenantId();
+    if (input.name || input.timezone) {
+      await this.prisma.system.tenant.update({ where: { id }, data: { name: input.name, timezone: input.timezone } });
+    }
+    if (input.settings) {
+      await this.prisma.db.tenantSettings.upsert({
+        where: { tenantId: id },
+        update: input.settings as Prisma.TenantSettingsUpdateInput,
+        create: input.settings as Prisma.TenantSettingsUncheckedCreateInput,
+      });
+    }
+    await this.audit.log('tenant.update', 'tenant', id, input);
+    return this.get();
+  }
+
+  async remove(confirmSlug: string) {
+    const id = TenantContext.requireTenantId();
+    const tenant = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id } });
+    if (tenant.slug !== confirmSlug) throw new AppError(400, 'CONFIRMATION_MISMATCH', 'Type the business link exactly to confirm');
+    await this.audit.log('tenant.delete', 'tenant', id, { slug: tenant.slug }, null);
+    await this.prisma.system.tenant.delete({ where: { id } });
+  }
+
+  /** PUT /admin/integrations/whatsapp — verify with Meta, store the token encrypted, optional test send. */
+  async saveWhatsApp(input: z.infer<typeof whatsappIntegrationSchema>) {
+    const tenantId = TenantContext.requireTenantId();
+    const existing = await this.prisma.db.tenantIntegrations.findUnique({ where: { tenantId } });
+    const token = input.accessToken ?? (existing?.waAccessTokenEnc ? this.crypto.decrypt(existing.waAccessTokenEnc) : null);
+    if (!token) throw new AppError(400, 'VALIDATION_FAILED', 'accessToken is required');
+
+    let display: string | undefined;
+    try {
+      const info = await this.wa.getPhoneNumber(input.phoneNumberId, token);
+      display = info.display_phone_number;
+    } catch (err) {
+      const msg = err instanceof WhatsAppApiError ? err.message : 'Could not reach Meta';
+      throw new AppError(400, 'WHATSAPP_VERIFY_FAILED', `Meta rejected these details: ${msg}`);
+    }
+
+    const owner = await this.prisma.system.tenantIntegrations.findUnique({ where: { waPhoneNumberId: input.phoneNumberId } });
+    if (owner && owner.tenantId !== tenantId) {
+      throw new AppError(409, 'CONFLICT', 'This WhatsApp number is already connected to another business');
+    }
+
+    const data = {
+      waPhoneNumberId: input.phoneNumberId,
+      waWabaId: input.wabaId,
+      waAccessTokenEnc: this.crypto.encrypt(token),
+      waDisplayPhone: display ? `+${display.replace(/\D/g, '')}` : null,
+      ...(input.templatesEnabled !== undefined ? { waTemplatesEnabled: input.templatesEnabled } : {}),
+      ...(input.templateLang ? { waTemplateLang: input.templateLang } : {}),
+      ...(input.termiiSenderId !== undefined ? { termiiSenderId: input.termiiSenderId } : {}),
+    };
+    await this.prisma.db.tenantIntegrations.upsert({
+      where: { tenantId },
+      update: data,
+      create: data as Prisma.TenantIntegrationsUncheckedCreateInput,
+    });
+    await this.prisma.system.tenant.updateMany({ where: { id: tenantId, status: 'onboarding' }, data: { status: 'active' } });
+    await this.audit.log('integration.whatsapp.save', 'tenant_integrations', tenantId, { phoneNumberId: input.phoneNumberId, wabaId: input.wabaId });
+
+    let testSend: { ok: boolean; error?: string } | undefined;
+    if (input.testTo) {
+      try {
+        const cred = await this.wa.credentials(tenantId);
+        await this.wa.sendText(cred!, input.testTo, '✅ Your P3 FrontDesk WhatsApp connection works.');
+        testSend = { ok: true };
+      } catch (err) {
+        testSend = { ok: false, error: (err as Error).message };
+      }
+    }
+    return { ...(await this.get()).integrations, testSend };
+  }
+
+  // ── Team ──
+
+  async team() {
+    const [members, invites] = await Promise.all([
+      this.prisma.db.membership.findMany({
+        include: { user: { select: { id: true, name: true, email: true, phone: true } } },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.db.invite.findMany({ where: { acceptedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'desc' } }),
+    ]);
+    return {
+      members: members.map((m) => ({ id: m.id, role: m.role, onDuty: m.onDuty, user: m.user, createdAt: m.createdAt })),
+      invites: invites.map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt })),
+    };
+  }
+
+  /** Owner can invite anyone; a manager can invite staff only (§5). */
+  async invite(input: z.infer<typeof inviteSchema>) {
+    const { role, userId } = TenantContext.get()!;
+    if (role === 'manager' && input.role !== 'staff') throw new AppError(403, 'FORBIDDEN', 'Managers can only invite staff');
+    const token = randomToken(24);
+    const invite = await this.prisma.db.invite.create({
+      data: {
+        email: input.email,
+        role: input.role,
+        tokenHash: sha256(token),
+        invitedById: userId!,
+        expiresAt: addDays(new Date(), 7),
+      } as Prisma.InviteUncheckedCreateInput,
+    });
+    await this.audit.log('team.invite', 'invite', invite.id, { email: input.email, role: input.role });
+    // No email service in v1: the owner shares this link (e.g. on WhatsApp)
+    return { id: invite.id, email: invite.email, role: invite.role, expiresAt: invite.expiresAt, inviteUrl: `${this.cfg.get('APP_URL')}/invite?token=${token}` };
+  }
+
+  async revokeInvite(id: string) {
+    const r = await this.prisma.db.invite.deleteMany({ where: { id, acceptedAt: null } });
+    if (!r.count) throw new AppError(404, 'NOT_FOUND', 'Invite not found');
+  }
+
+  async updateMember(id: string, input: z.infer<typeof updateMemberSchema>) {
+    const ctx = TenantContext.get()!;
+    const member = await this.prisma.db.membership.findUnique({ where: { id } });
+    if (!member) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    const self = member.userId === ctx.userId;
+    if (input.role !== undefined) {
+      if (ctx.role !== 'owner') throw new AppError(403, 'FORBIDDEN', 'Only owners can change roles');
+      if (member.role === 'owner' && input.role !== 'owner') await this.assertNotLastOwner();
+    }
+    // Staff may toggle their own on-duty flag; changing others needs manager+
+    if (input.onDuty !== undefined && !self && ctx.role === 'staff') throw new AppError(403, 'FORBIDDEN');
+    const updated = await this.prisma.db.membership.update({ where: { id }, data: input });
+    await this.audit.log('team.update', 'membership', id, input);
+    return updated;
+  }
+
+  async removeMember(id: string) {
+    const ctx = TenantContext.get()!;
+    const member = await this.prisma.db.membership.findUnique({ where: { id } });
+    if (!member) throw new AppError(404, 'NOT_FOUND', 'Member not found');
+    if (ctx.role === 'manager' && member.role !== 'staff') throw new AppError(403, 'FORBIDDEN', 'Managers can only remove staff');
+    if (member.role === 'owner') await this.assertNotLastOwner();
+    await this.prisma.db.membership.delete({ where: { id } });
+    await this.prisma.system.refreshToken.updateMany({
+      where: { userId: member.userId, tenantId: member.tenantId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await this.audit.log('team.remove', 'membership', id, { userId: member.userId, role: member.role });
+  }
+
+  private async assertNotLastOwner() {
+    const owners = await this.prisma.db.membership.count({ where: { role: Role.owner } });
+    if (owners <= 1) throw new AppError(400, 'LAST_OWNER', 'A business needs at least one owner');
+  }
+}
