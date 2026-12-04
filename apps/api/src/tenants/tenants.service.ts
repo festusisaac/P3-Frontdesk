@@ -10,6 +10,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { TenantContext } from '../common/tenant/tenant-context';
 import { AppConfig } from '../config/app-config';
 import { WhatsAppApiError, WhatsAppClient } from '../whatsapp/whatsapp.client';
+import { AccessStatusService } from '../common/auth/access-status.service';
 
 /** Business profile, settings, integrations and team (§5, §12 Admin). */
 @Injectable()
@@ -20,6 +21,7 @@ export class TenantsService {
     private readonly wa: WhatsAppClient,
     private readonly audit: AuditService,
     private readonly cfg: AppConfig,
+    private readonly access: AccessStatusService,
   ) {}
 
   async get() {
@@ -66,6 +68,7 @@ export class TenantsService {
     if (tenant.slug !== confirmSlug) throw new AppError(400, 'CONFIRMATION_MISMATCH', 'Type the business link exactly to confirm');
     await this.audit.log('tenant.delete', 'tenant', id, { slug: tenant.slug }, null);
     await this.prisma.system.tenant.delete({ where: { id } });
+    await this.access.invalidateTenant(id);
   }
 
   /** PUT /admin/integrations/whatsapp — verify with Meta, store the token encrypted, optional test send. */
@@ -139,6 +142,7 @@ export class TenantsService {
   async invite(input: z.infer<typeof inviteSchema>) {
     const { role, userId } = TenantContext.get()!;
     if (role === 'manager' && input.role !== 'staff') throw new AppError(403, 'FORBIDDEN', 'Managers can only invite staff');
+    await this.assertSeatAvailable();
     const token = randomToken(24);
     const invite = await this.prisma.db.invite.create({
       data: {
@@ -171,6 +175,7 @@ export class TenantsService {
     // Staff may toggle their own on-duty flag; changing others needs manager+
     if (input.onDuty !== undefined && !self && ctx.role === 'staff') throw new AppError(403, 'FORBIDDEN', 'Only managers can change another person’s duty status');
     const updated = await this.prisma.db.membership.update({ where: { id }, data: input });
+    await this.access.invalidateMember(member.tenantId, member.userId);
     await this.audit.log('team.update', 'membership', id, input);
     return updated;
   }
@@ -182,11 +187,26 @@ export class TenantsService {
     if (ctx.role === 'manager' && member.role !== 'staff') throw new AppError(403, 'FORBIDDEN', 'Managers can only remove staff');
     if (member.role === 'owner') await this.assertNotLastOwner();
     await this.prisma.db.membership.delete({ where: { id } });
+    await this.access.invalidateMember(member.tenantId, member.userId);
     await this.prisma.system.refreshToken.updateMany({
       where: { userId: member.userId, tenantId: member.tenantId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
     await this.audit.log('team.remove', 'membership', id, { userId: member.userId, role: member.role });
+  }
+
+  /** §16 plan limit: members + pending invites must stay within the plan's staff seats. */
+  async assertSeatAvailable(tenantId = TenantContext.requireTenantId()) {
+    const tenant = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenantId }, include: { planRef: true } });
+    const cap = tenant.planRef.staffSeatCap;
+    if (cap === null) return;
+    const [members, invites] = await Promise.all([
+      this.prisma.system.membership.count({ where: { tenantId } }),
+      this.prisma.system.invite.count({ where: { tenantId, acceptedAt: null, expiresAt: { gt: new Date() } } }),
+    ]);
+    if (members + invites >= cap) {
+      throw new AppError(403, 'SEAT_LIMIT', `Your ${tenant.planRef.name} plan includes ${cap} team seats. Remove someone or contact P3 Hub to upgrade.`);
+    }
   }
 
   private async assertNotLastOwner() {

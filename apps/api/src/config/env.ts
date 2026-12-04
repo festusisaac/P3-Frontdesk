@@ -48,6 +48,8 @@ export const envSchema = z.object({
   TERMII_BASE_URL: z.string().url().default('https://api.ng.termii.com'),
   TERMII_API_KEY: z.string().default(''),
   TERMII_SENDER_ID: z.string().default('P3Hub'),
+  /** P3 Hub ops phone (E.164) for usage-cap alerts by SMS; optional */
+  PLATFORM_ALERT_PHONE: z.union([z.literal('').transform(() => undefined), z.string().regex(/^\+[1-9]\d{7,14}$/)]).optional(),
 
   APP_URL: z.string().url(),
   API_URL: z.string().url(),

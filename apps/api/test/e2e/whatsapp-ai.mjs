@@ -104,6 +104,31 @@ r = await call('POST', `/admin/conversations/${c2.id}/messages`, { token: T, bod
 ok(r.status === 201 || r.status === 200, 'staff reply accepted', r);
 ok(!!(await waitFor(() => sent.length > n)), 'staff reply delivered', sent.slice(n));
 
+// §16 plan cap: once the monthly AI reply cap is used up, chats go to staff (needs the seeded admin@p3hub.test)
+const admin = await call('POST', '/auth/login', { body: { email: 'admin@p3hub.test', password: 'DemoPassword123!' } });
+if (admin.status === 200) {
+  const A = admin.json.accessToken;
+  const planCode = `nocap-${run}`.slice(0, 31);
+  await call('POST', '/platform/plans', { token: A, body: { code: planCode, name: 'Zero AI', priceKobo: 0, aiReplyCap: 1 } });
+  const me = await call('GET', '/auth/me', { token: T });
+  await call('PATCH', `/platform/tenants/${me.json.tenant.id}`, { token: A, body: { plan: planCode } });
+  r = await call('POST', `/admin/conversations/${c2.id}/release`, { token: T });
+  ok(r.status === 200, 'hand chat back to AI', r);
+  const llmBefore2 = llmCalls.length;
+  await inbound('Do you open on Sunday?');
+  const c3 = await waitFor(async () => {
+    const list = await call('GET', '/admin/conversations', { token: T });
+    const c = (list.json.items ?? [])[0];
+    return c?.mode === 'HUMAN' ? c : null;
+  });
+  ok(!!c3, 'AI reply cap reached → chat goes to staff', c3);
+  ok(llmCalls.length === llmBefore2, 'LLM not called past the cap', { llmBefore2, now: llmCalls.length });
+  await call('PATCH', `/platform/tenants/${me.json.tenant.id}`, { token: A, body: { plan: 'pilot' } });
+  await call('DELETE', `/platform/plans/${planCode}`, { token: A });
+} else {
+  console.log('SKIP  AI cap check (run pnpm db:seed for admin@p3hub.test)');
+}
+
 await call('DELETE', '/admin/tenant', { token: T, body: { confirmSlug: slug } });
 mock.close();
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');

@@ -15,6 +15,7 @@ import { HandoffService, matchesHandoff } from '../conversations/handoff.service
 import { CustomersService } from '../customers/customers.service';
 import { DeliveryService } from '../notifications/delivery.service';
 import { WhatsAppClient } from './whatsapp.client';
+import { UsageService } from '../platform/usage.service';
 
 const UNSUPPORTED_REPLY = "Thanks! For now I can only understand text and voice notes. Please type your message or send a voice note.";
 const VOICE_FAIL_REPLY = "Sorry, I couldn't hear that voice note clearly. Please type your message or send it again.";
@@ -87,6 +88,7 @@ export class InboundService {
     private readonly agent: AgentService,
     private readonly delivery: DeliveryService,
     @InjectQueue(QueueName.stt) private readonly sttQueue: Queue,
+    private readonly usage: UsageService,
   ) {}
 
   /** One webhook payload may hold several entries / changes / messages. */
@@ -245,6 +247,12 @@ export class InboundService {
     const settings = await this.prisma.db.tenantSettings.findUnique({ where: { tenantId: conv.tenantId } });
     if (matchesHandoff(text, settings?.handoffKeywords ?? [])) {
       await this.handoff.toHuman(conv.id, 'customer asked for a person');
+      return;
+    }
+
+    // §16: the plan's monthly AI reply cap is used up → staff answer instead
+    if (await this.usage.aiCapReached(conv.tenantId)) {
+      await this.handoff.toHuman(conv.id, 'monthly AI reply limit reached');
       return;
     }
 

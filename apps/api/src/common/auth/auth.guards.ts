@@ -11,13 +11,18 @@ import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { Permission, Role, ROLE_PERMISSIONS } from '@p3/shared';
 import { TenantContext } from '../tenant/tenant-context';
+import { AccessStatusService } from './access-status.service';
 
-/** Access-token claims (§5): sub = user id, tid = active tenant, role in that tenant, pa = platform admin. */
+/**
+ * Access-token claims (§5): sub = user id, tid = active tenant, role in that tenant,
+ * pa = platform admin, sup = P3 Hub support session (short-lived, no refresh token).
+ */
 export interface AccessClaims {
   sub: string;
   tid?: string;
   role?: Role;
   pa?: boolean;
+  sup?: boolean;
 }
 
 export const PERMISSIONS_KEY = 'permissions';
@@ -28,13 +33,15 @@ export const PLATFORM_ADMIN_KEY = 'platformAdmin';
 export const RequirePlatformAdmin = () => SetMetadata(PLATFORM_ADMIN_KEY, true);
 
 /**
- * Verifies the bearer JWT and fills TenantContext for admin routes.
- * Membership is re-checked when the token is issued (login / switch-tenant); the
- * short 15-minute access TTL bounds how long a removed member keeps access.
+ * Verifies the bearer JWT, then re-checks live account state (suspension, disabled user,
+ * membership and role, platform-admin flag) through AccessStatusService, and fills TenantContext.
  */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly jwt: JwtService) {}
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly access: AccessStatusService,
+  ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<Request & { user?: AccessClaims }>();
@@ -46,8 +53,9 @@ export class JwtAuthGuard implements CanActivate {
     } catch {
       throw new UnauthorizedException('Invalid or expired token');
     }
+    claims = await this.access.resolve(claims);
     req.user = claims;
-    TenantContext.set({ userId: claims.sub, tenantId: claims.tid, role: claims.role, isPlatformAdmin: !!claims.pa });
+    TenantContext.set({ userId: claims.sub, tenantId: claims.tid, role: claims.role, isPlatformAdmin: !!claims.pa, isSupportSession: !!claims.sup });
     return true;
   }
 }
@@ -61,7 +69,8 @@ export class PermissionsGuard implements CanActivate {
     const store = TenantContext.get();
     const needsPlatform = this.reflector.getAllAndOverride<boolean>(PLATFORM_ADMIN_KEY, [ctx.getHandler(), ctx.getClass()]);
     if (needsPlatform) {
-      if (!store?.isPlatformAdmin) throw new ForbiddenException();
+      // A support-session token is scoped to one business: it can't reach platform routes
+      if (!store?.isPlatformAdmin || store.isSupportSession) throw new ForbiddenException();
       return true;
     }
     const required = this.reflector.getAllAndOverride<Permission[]>(PERMISSIONS_KEY, [ctx.getHandler(), ctx.getClass()]);

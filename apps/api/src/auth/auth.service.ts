@@ -85,6 +85,7 @@ export class AuthService {
     // Same error and similar timing whether or not the user exists
     const ok = user ? await argon2.verify(user.passwordHash, password) : await argon2.hash(password).then(() => false);
     if (!user || !ok) throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+    await this.prisma.system.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
 
     // Auto-select the business when the user has exactly one
     const tenantId = user.memberships.length === 1 ? user.memberships[0]!.tenantId : null;
@@ -124,6 +125,8 @@ export class AuthService {
     });
     const user = await this.prisma.system.user.findUniqueOrThrow({ where: { id: claims.sub } });
     if (!membership && !user.isPlatformAdmin) throw new AppError(403, 'FORBIDDEN', 'You are not a member of that business');
+    // §5: every super-admin action is audited, including entering a business they don't belong to
+    if (!membership) await this.audit.log('platform.tenant.enter', 'tenant', tenantId, { via: 'switch-tenant' }, tenantId);
     await this.logout(currentRefresh);
     return this.issue(claims.sub, tenantId, randomUUID(), meta);
   }
@@ -166,6 +169,7 @@ export class AuthService {
       where: { id: userId },
       include: { memberships: { include: { tenant: true }, orderBy: { createdAt: 'asc' } } },
     });
+    if (user.disabledAt) throw new AppError(403, 'ACCOUNT_DISABLED', 'This account has been disabled. Contact P3 Hub.');
     const memberships = user.memberships.map((m) => ({
       tenantId: m.tenantId,
       name: m.tenant.name,
@@ -189,6 +193,21 @@ export class AuthService {
       user: { id: user.id, email: user.email, name: user.name, isPlatformAdmin: user.isPlatformAdmin },
       tenant,
       memberships,
+    };
+  }
+
+  /**
+   * P3 Hub support session (§5): a short-lived access token into one business, acting as owner.
+   * No refresh token, so it simply expires. Started and audited by PlatformService.
+   */
+  async supportSession(adminUserId: string, tenantId: string, ttlMinutes = 60) {
+    const tenant = await this.prisma.system.tenant.findUniqueOrThrow({ where: { id: tenantId } });
+    const claims: AccessClaims = { sub: adminUserId, tid: tenantId, role: 'owner', pa: true, sup: true };
+    const accessToken = await this.jwt.signAsync(claims, { expiresIn: `${ttlMinutes}m` });
+    return {
+      accessToken,
+      expiresAt: new Date(Date.now() + ttlMinutes * 60_000),
+      tenant: { id: tenant.id, name: tenant.name, slug: tenant.slug, vertical: tenant.vertical, role: 'owner' as Role },
     };
   }
 

@@ -10,6 +10,7 @@ import { DeliveryRequest, DeliveryService, UndeliverableError } from '../notific
 import { NotificationsService } from '../notifications/notifications.service';
 import { QueueService } from '../queue/queue.service';
 import { InboundService } from '../whatsapp/inbound.service';
+import { UsageService } from '../platform/usage.service';
 
 /**
  * One processor per BullMQ queue (§10.3). Tenant-scoped work runs inside
@@ -88,14 +89,18 @@ export class QueueAlertsProcessor extends WorkerHost {
   }
 }
 
-/** Daily housekeeping and retention (§10.3, §13). */
+/** Daily housekeeping and retention (§10.3, §13), plus the hourly plan-usage check (§16). */
 @Processor(QueueName.maintenance)
 export class MaintenanceProcessor extends WorkerHost {
   private readonly logger = new Logger(MaintenanceProcessor.name);
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly usage: UsageService,
+  ) {
     super();
   }
-  async process() {
+  async process(job: Job) {
+    if (job.name === 'usage-check') return this.usage.checkThresholds();
     const now = new Date();
     const db = this.prisma.system;
     const [voice, chats, events, tokens, notes, invites] = await Promise.all([
@@ -126,6 +131,7 @@ export class JobSchedulers implements OnApplicationBootstrap {
   async onApplicationBootstrap() {
     await this.reminders.upsertJobScheduler('reminders-every-minute', { every: 60_000 }, { name: 'tick' });
     await this.maintenance.upsertJobScheduler('maintenance-daily', { pattern: '0 3 * * *', tz: 'Africa/Lagos' }, { name: 'daily' });
+    await this.maintenance.upsertJobScheduler('usage-check-hourly', { pattern: '5 * * * *', tz: 'Africa/Lagos' }, { name: 'usage-check' });
   }
 }
 

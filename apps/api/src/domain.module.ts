@@ -24,7 +24,10 @@ import { OtpService } from './public/otp.service';
 import { PublicController, PublicTenantGuard } from './public/public.controller';
 import { AdminQueueController } from './queue/queue.controller';
 import { QueueService } from './queue/queue.service';
-import { PlatformController, ReportsController, ReportsService } from './reports/reports';
+import { ReportsController, ReportsService } from './reports/reports';
+import { PLATFORM_CONTROLLERS } from './platform/platform.controller';
+import { PlatformService } from './platform/platform.service';
+import { UsageService } from './platform/usage.service';
 import { IntegrationsController, TeamController, TenantController } from './tenants/tenants.controller';
 import { TenantsService } from './tenants/tenants.service';
 import { InboundService } from './whatsapp/inbound.service';
@@ -59,6 +62,8 @@ export const DOMAIN_PROVIDERS = [
   OtpService,
   ReportsService,
   PublicTenantGuard,
+  UsageService,
+  PlatformService,
 ];
 
 @Global()
@@ -82,6 +87,6 @@ export const API_CONTROLLERS = [
   AdminBookingsController,
   AdminQueueController,
   ReportsController,
-  PlatformController,
+  ...PLATFORM_CONTROLLERS,
   PublicController,
 ];

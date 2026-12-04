@@ -7,6 +7,7 @@ import { CryptoModule } from './crypto/encryption.service';
 import { PrismaModule } from './prisma/prisma.service';
 import { RedisModule } from './redis/redis.module';
 import { TenantContext } from './tenant/tenant-context';
+import { AccessStatusService } from './auth/access-status.service';
 
 /** Infrastructure shared by the API and the worker processes. */
 @Global()
@@ -43,6 +44,7 @@ import { TenantContext } from './tenant/tenant-context';
       }),
     }),
   ],
-  exports: [JwtModule],
+  providers: [AccessStatusService],
+  exports: [JwtModule, AccessStatusService],
 })
 export class CoreModule {}

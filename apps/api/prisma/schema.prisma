@@ -142,6 +142,30 @@ enum LeadStatus {
   closed
 }
 
+// ─────────────────────── Plans (P3 Hub, §16) ───────────────────────
+
+/// Flat monthly plans. A null cap means unlimited.
+model Plan {
+  id           String   @id @default(uuid()) @db.Uuid
+  code         String   @unique
+  name         String
+  description  String?
+  priceKobo    Int      @default(0) @map("price_kobo")
+  /// Outbound WhatsApp messages per calendar month
+  waMessageCap Int?     @map("wa_message_cap")
+  /// AI replies per calendar month; at the cap new chats go to staff
+  aiReplyCap   Int?     @map("ai_reply_cap")
+  /// Owners + managers + staff
+  staffSeatCap Int?     @map("staff_seat_cap")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenants Tenant[]
+
+  @@map("plans")
+}
+
 // ─────────────────────── Tenants and staff ───────────────────────
 
 model Tenant {
@@ -152,9 +176,18 @@ model Tenant {
   timezone  String       @default("Africa/Lagos")
   currency  String       @default("NGN")
   status    TenantStatus @default(onboarding)
+  /// Plan code (plans.code); caps and price come from the plan (§16)
   plan      String       @default("pilot")
   createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // P3 Hub platform fields (§5 super-admin)
+  suspendedAt     DateTime? @map("suspended_at") @db.Timestamptz(3)
+  suspendedReason String?   @map("suspended_reason")
+  /// Internal P3 Hub notes; never shown to the business
+  internalNotes   String?   @map("internal_notes")
+
+  planRef              Plan                @relation(fields: [plan], references: [code], onUpdate: Cascade)
 
   settings             TenantSettings?
   integrations         TenantIntegrations?
@@ -240,6 +273,9 @@ model User {
   phone           String?
   /// P3 Hub staff; sits outside tenants (§5)
   isPlatformAdmin Boolean  @default(false) @map("is_platform_admin")
+  /// Set by P3 Hub to block sign-in everywhere (abuse, offboarding)
+  disabledAt      DateTime? @map("disabled_at") @db.Timestamptz(3)
+  lastLoginAt     DateTime? @map("last_login_at") @db.Timestamptz(3)
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

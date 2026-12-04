@@ -13,6 +13,8 @@ export interface TenantStore {
   userId?: string;
   role?: Role;
   isPlatformAdmin?: boolean;
+  /** P3 Hub staff acting inside a business through a support session */
+  isSupportSession?: boolean;
   requestId?: string;
 }
 

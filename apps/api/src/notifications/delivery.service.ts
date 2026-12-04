@@ -8,6 +8,7 @@ import { ConversationStore, isWindowOpen } from '../conversations/conversation.s
 import { RE_ENGAGEMENT_CODE, WaInteractive, WhatsAppApiError, WhatsAppClient } from '../whatsapp/whatsapp.client';
 import { SmsError, TermiiClient } from './termii.client';
 import type { TemplateName } from './templates';
+import { UsageService } from '../platform/usage.service';
 
 export type DeliveryChannel = 'wa_text' | 'wa_template' | 'sms';
 
@@ -53,6 +54,7 @@ export class DeliveryService {
     private readonly termii: TermiiClient,
     private readonly store: ConversationStore,
     @InjectQueue(QueueName.whatsappOutbound) private readonly outbound: Queue,
+    private readonly usage: UsageService,
   ) {}
 
   /** Send now; on a transient failure hand the message to the outbound queue for retries. */
@@ -106,6 +108,8 @@ export class DeliveryService {
 
         if (channel === 'wa_template') {
           if (!cred?.templatesEnabled || !req.template) continue;
+          // §16: near the plan's WhatsApp cap, paid templates give way to SMS
+          if (channels.includes('sms') && (await this.usage.waNearCap(tenantId))) continue;
           const conv = await this.store.getOrCreateOpen(customer.id, 'whatsapp');
           const waMessageId = await this.wa.sendTemplate(cred, customer.phoneE164, req.template.name, req.template.params);
           const msg = await this.store.addMessage({

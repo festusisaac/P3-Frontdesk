@@ -250,4 +250,86 @@ export const publicJoinQueueSchema = z.object({
 
 // ── Reports / platform ──
 export const reportQuery = z.object({ from: isoDate, to: isoDate });
-export const platformTenantUpdateSchema = z.object({ status: z.enum(['onboarding', 'active', 'suspended']) });
+
+// ── P3 Hub platform admin (§5 super-admin, §16 plans + usage) ──
+const month = z.string().regex(/^d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM');
+const cap = z.number().int().min(0).max(10_000_000).nullable();
+const verticalEnum = z.enum(['hotel', 'salon', 'clinic', 'general_sme']);
+const tenantStatusEnum = z.enum(['onboarding', 'active', 'suspended']);
+const planCode = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{1,30}$/, 'Use 2–31 lowercase letters, numbers, - or _');
+
+export const platformTenantsQuery = z.object({
+  q: z.string().trim().max(120).optional(),
+  status: tenantStatusEnum.optional(),
+  vertical: verticalEnum.optional(),
+  plan: z.string().max(31).optional(),
+  cursor: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+export const platformCreateTenantSchema = z.object({
+  business: z.object({
+    name: z.string().trim().min(2).max(120),
+    slug,
+    vertical: verticalEnum,
+    timezone: z.string().min(3).max(60).optional(),
+  }),
+  plan: planCode.optional(),
+  owner: z.object({ email, name: z.string().trim().min(2).max(80).optional() }),
+  internalNotes: z.string().max(5000).optional(),
+});
+export const platformTenantUpdateSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    timezone: z.string().min(3).max(60),
+    plan: planCode,
+    status: z.enum(['onboarding', 'active']),
+    internalNotes: z.string().max(5000).nullable(),
+  })
+  .partial();
+export const platformSuspendSchema = z.object({ reason: z.string().trim().min(3).max(500) });
+export const platformDeleteTenantSchema = z.object({ confirmSlug: z.string().min(1) });
+export const platformSupportSessionSchema = z.object({ reason: z.string().trim().min(3).max(300) });
+export const platformInviteSchema = z.object({ email, role: z.enum(['owner', 'manager', 'staff']).default('owner') });
+
+export const planSchema = z.object({
+  code: planCode,
+  name: z.string().trim().min(2).max(60),
+  description: z.string().max(500).nullable().optional(),
+  priceKobo: kobo,
+  waMessageCap: cap.optional(),
+  aiReplyCap: cap.optional(),
+  staffSeatCap: z.number().int().min(1).max(1000).nullable().optional(),
+  isActive: z.boolean().default(true),
+});
+export const updatePlanSchema = planSchema.partial().omit({ code: true });
+
+export const usageQuery = z.object({ month: month.optional() });
+export const usageHistoryQuery = z.object({ months: z.coerce.number().int().min(1).max(24).default(6) });
+
+export const platformAdminCreateSchema = z.object({
+  email,
+  name: z.string().trim().min(2).max(80).optional(),
+  /** Needed only when the person has no account yet */
+  password: z.string().min(12).max(200).optional(),
+});
+export const platformUsersQuery = z.object({
+  q: z.string().trim().max(120).optional(),
+  platformAdmin: z.enum(['true', 'false']).optional(),
+  cursor: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+export const platformAuditQuery = z.object({
+  tenantId: uuid.optional(),
+  actorUserId: uuid.optional(),
+  /** Prefix match, e.g. "platform." or "booking." */
+  action: z.string().max(80).optional(),
+  from: isoDateTime.optional(),
+  to: isoDateTime.optional(),
+  cursor: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export const platformFailedNotificationsQuery = z.object({
+  tenantId: uuid.optional(),
+  cursor: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});

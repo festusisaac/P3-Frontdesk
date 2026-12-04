@@ -19,7 +19,12 @@ export class AuditService {
           action,
           entity,
           entityId: entityId ?? null,
-          diff: diff === undefined ? Prisma.JsonNull : (diff as Prisma.InputJsonValue),
+          diff:
+            store?.isSupportSession
+              ? ({ ...(diff && typeof diff === 'object' && !Array.isArray(diff) ? diff : diff === undefined ? {} : { value: diff }), viaSupportSession: true } as Prisma.InputJsonValue)
+              : diff === undefined
+                ? Prisma.JsonNull
+                : (diff as Prisma.InputJsonValue),
         },
       });
     } catch (err) {

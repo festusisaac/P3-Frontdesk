@@ -11,6 +11,7 @@ import { PrismaService } from '../common/prisma/prisma.service';
 import { sha256, safeEqual } from '../common/crypto/encryption.service';
 import { REDIS } from '../common/redis/redis.module';
 import type { AccessClaims } from '../common/auth/auth.guards';
+import { AccessStatusService } from '../common/auth/access-status.service';
 
 /**
  * Socket.IO adapter backed by Redis, so events published from the worker process
@@ -43,15 +44,20 @@ export class RealtimeGateway implements OnGatewayConnection {
   constructor(
     private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
+    private readonly access: AccessStatusService,
   ) {}
 
   async handleConnection(socket: Socket) {
     try {
       const { token, ticketId, ticketToken } = socket.handshake.auth as Record<string, string | undefined>;
       if (token) {
-        const claims = await this.jwt.verifyAsync<AccessClaims>(token);
-        if (!claims.tid) throw new Error('no tenant selected');
-        await socket.join([rtRoom.inbox(claims.tid), rtRoom.queue(claims.tid), rtRoom.bookings(claims.tid)]);
+        // Same live checks as the HTTP guard: suspended business, disabled user, removed member
+        const claims = await this.access.resolve(await this.jwt.verifyAsync<AccessClaims>(token));
+        const rooms = claims.tid ? [rtRoom.inbox(claims.tid), rtRoom.queue(claims.tid), rtRoom.bookings(claims.tid)] : [];
+        // P3 Hub staff also get platform alerts (usage caps)
+        if (claims.pa && !claims.sup) rooms.push(rtRoom.platform());
+        if (!rooms.length) throw new Error('no tenant selected');
+        await socket.join(rooms);
         return;
       }
       if (ticketId && ticketToken) {

@@ -26,7 +26,7 @@ pnpm dev                            # API :3001 + worker + web :3000
 | http://localhost:3001/api/docs | OpenAPI (non-production only) |
 | http://localhost:3001/api/ops/queues | Bull Board (basic auth: `BULL_BOARD_USER` / `BULL_BOARD_PASSWORD`) |
 
-Seed logins (password `DemoPassword123!`): `owner@glow-salon.test`, `owner@palm-suites.test`.
+Seed logins (password `DemoPassword123!`): `owner@glow-salon.test`, `owner@palm-suites.test`, and the P3 Hub platform admin `admin@p3hub.test`.
 
 Without Meta, OpenAI or Termii keys the backend still runs. SMS is logged instead of sent, the OTP endpoint returns `devCode` outside production, and the AI agent falls back to a polite "a staff member will reply" message and escalates.
 
@@ -50,7 +50,9 @@ apps/api        NestJS API + BullMQ worker (one image, two entrypoints: dist/mai
   src/queue/    LineSkip: join, wait estimates, call next, no-show expiry, "almost your turn" alerts (§10)
   src/knowledge/ KB articles + ranking used by the AI, "test a question" preview
   src/public/   public portal API: OTP, booking with manage links, queue tickets (§11)
-  src/reports/  dashboard summary + P3 Hub platform endpoints (/api/platform)
+  src/reports/  dashboard summary
+  src/platform/ P3 Hub admin API (/api/platform): businesses, plans + usage caps, admins, users, audit, ops
+  src/cli/      platform-admin bootstrap script
   src/realtime/ Socket.IO /rt gateway with Redis adapter + publisher usable from the worker
   src/queues/   all six BullMQ queues with §10.3 retry policies, Bull Board
   src/workers/  one processor per queue, repeatable reminder + maintenance jobs
@@ -69,6 +71,8 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 | `pnpm dev` / `build` / `lint` / `typecheck` / `test` | Turborepo across all packages |
 | `pnpm --filter @p3/api test:db` | DB integration suite (needs `pnpm infra:up`) |
 | `pnpm --filter @p3/api test:e2e` | End-to-end over HTTP (needs `pnpm dev`): salon + hotel booking, OTP, queue, cross-tenant isolation |
+| `pnpm --filter @p3/api test:e2e:platform` | P3 Hub admin end to end (needs `pnpm dev` + `pnpm db:seed`): onboarding, plans and seat caps, support session, suspension, disabling users, admins, audit |
+| `pnpm --filter @p3/api platform:admin -- <email> [name]` | Make someone a P3 Hub platform admin; a new account takes its password from `PLATFORM_ADMIN_PASSWORD` |
 | `pnpm --filter @p3/api test:e2e:whatsapp` | Signed webhook → AI → WhatsApp reply, handoff, staff reply, using mock OpenAI/Graph on :4599 (start the API with `OPENAI_BASE_URL=http://localhost:4599/v1`, `META_GRAPH_BASE_URL=http://localhost:4599`, `OPENAI_API_KEY=sk-test`) |
 | `pnpm db:migrate` | `prisma migrate dev` with the root `.env` |
 | `pnpm db:studio` | Prisma Studio |
@@ -97,7 +101,20 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 - **Public portal API:** phone OTP, booking with a signed manage link, and queue tickets with live status.
 - **Security (§13):** hashed rotating refresh tokens, per-route rate limits, the WhatsApp token encrypted at rest, audit log, CSV formula-injection protection, and NDPA export/erase.
 
-**Not built yet:** the dashboard and portal screens beyond the scaffold (the API they need is in place), the P3 Hub admin UI (its API is at `/api/platform`), and real accounts: a Meta app with an approved number and the five message templates from §9, an OpenAI key, and a Termii key and sender ID.
+**P3 Hub platform admin (§5 super-admin, §16): API complete** at `/api/platform`, for platform admins only. Every change is written to `audit_logs`.
+- **Businesses:** search and filter, a detail view with an onboarding checklist and usage against plan caps, create a business for someone (returns an owner invite link), edit plan, notes and timezone, suspend with a reason, reactivate, delete (the slug must be typed to confirm). Also invite or remove members and connect or disconnect WhatsApp for them.
+- **Support sessions:** a 60-minute owner-level token into one business, with the reason recorded. Actions taken with it are tagged `viaSupportSession` in the audit log, and the token can't reach platform routes.
+- **Plans and caps:** CRUD for plans (pilot, starter, growth and pro are seeded as starting values; adjust the prices). Caps apply live:
+  - from 90% of the WhatsApp message cap, reminders go by SMS instead of paid templates;
+  - at the AI reply cap, chats go to staff;
+  - staff seats limit invites.
+  P3 Hub and the owner are alerted at 80% and 100% (audit entry, realtime `platform.alert`, and SMS to `PLATFORM_ALERT_PHONE` when it's set).
+- **Usage:** WhatsApp messages (templates vs service), SMS, AI replies, tokens and bookings per business per month in Lagos time, plus each business's monthly history.
+- **People:** add or remove platform admins (never the last one, never yourself), search users, disable or enable an account, sign a user out everywhere.
+- **Ops:** an overview (businesses by status, vertical and plan, MRR, active businesses, businesses near their caps), queue health, retrying failed jobs, and listing and retrying failed notifications.
+- **Live enforcement:** each request rechecks suspension, disabled accounts, membership and role, and the platform-admin flag (cached in Redis for 20 seconds). Changes apply within seconds, not when the 15-minute token expires.
+
+**Not built yet:** the dashboard, portal and P3 Hub admin screens beyond the scaffold (the API they need is in place), and real accounts: a Meta app with an approved number and the five message templates from §9, an OpenAI key, and a Termii key and sender ID.
 
 ## Deploying (§14)
 

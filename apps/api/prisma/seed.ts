@@ -2,9 +2,10 @@
  * Dev seed: one demo salon and one demo hotel, each with an owner login and a small catalog.
  * Idempotent — safe to re-run. Run with `pnpm db:seed`. Never run against production.
  *
- * Logins (password for both: DemoPassword123!):
+ * Logins (password for all: DemoPassword123!):
  *   owner@glow-salon.test   → Glow Salon (salon)
  *   owner@palm-suites.test  → Palm Suites (hotel)
+ *   admin@p3hub.test        → P3 Hub platform admin (/api/platform)
  */
 import { PrismaClient, Vertical } from '@prisma/client';
 import argon2 from 'argon2';
@@ -121,7 +122,12 @@ async function main() {
   if (process.env.NODE_ENV === 'production') throw new Error('Refusing to seed a production database');
   await seedSalon();
   await seedHotel();
-  console.log('Seeded demo tenants: glow-salon, palm-suites');
+  await prisma.user.upsert({
+    where: { email: 'admin@p3hub.test' },
+    update: { isPlatformAdmin: true },
+    create: { email: 'admin@p3hub.test', name: 'P3 Hub Admin', isPlatformAdmin: true, passwordHash: await argon2.hash(PASSWORD) },
+  });
+  console.log('Seeded demo tenants: glow-salon, palm-suites; platform admin: admin@p3hub.test');
 }
 
 main()
