@@ -207,8 +207,9 @@ export const adminUpdateBookingSchema = z.object({
   reason: z.string().max(300).optional(),
 });
 export const bookingsQuery = z.object({
-  from: isoDate,
-  to: isoDate,
+  /** Defaults: today → today + 30 days (tenant timezone) */
+  from: isoDate.optional(),
+  to: isoDate.optional(),
   resourceId: uuid.optional(),
   status: z.enum(['CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED', 'NO_SHOW']).optional(),
 });

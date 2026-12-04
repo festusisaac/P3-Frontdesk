@@ -582,9 +582,11 @@ model Booking {
   updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
-  service  Service? @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  // NoAction (checked at end of statement), not Restrict: deleting a tenant cascades to
+  // bookings and customers together. Deleting a single customer/resource with bookings still fails.
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: NoAction)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: NoAction)
+  service  Service? @relation(fields: [serviceId], references: [id], onDelete: NoAction)
 
   @@unique([tenantId, refCode])
   @@index([tenantId, resourceId, startsAt])

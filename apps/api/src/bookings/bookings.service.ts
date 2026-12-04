@@ -6,7 +6,7 @@ import { randomToken, safeEqual, sha256 } from '../common/crypto/encryption.serv
 import { AppError } from '../common/filters/all-exceptions.filter';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { TenantContext } from '../common/tenant/tenant-context';
-import { dateOnly, localDate, stayNights, toIsoDate, zonedToUtc } from '../common/time';
+import { addIsoDays, dateOnly, localDate, stayNights, toIsoDate, zonedToUtc } from '../common/time';
 import { describeBooking, NotificationsService } from '../notifications/notifications.service';
 import { RealtimePublisher } from '../realtime/realtime';
 import { AvailabilityService } from './availability.service';
@@ -205,8 +205,11 @@ export class BookingsService {
   }
 
   /** Calendar (§11.1): slot bookings starting in range + stays overlapping it. */
-  async list(q: { from: string; to: string; resourceId?: string; status?: BookingStatus }) {
+  async list(query: { from?: string; to?: string; resourceId?: string; status?: BookingStatus }) {
     const { tenant } = await this.availability.context();
+    const from = query.from ?? localDate(new Date(), tenant.timezone);
+    const q = { ...query, from, to: query.to ?? addIsoDays(from, 30) };
+    if (q.to < q.from) throw new AppError(400, 'VALIDATION_FAILED', '"to" must not be before "from"');
     const fromUtc = zonedToUtc(q.from, '00:00', tenant.timezone);
     const toUtc = zonedToUtc(q.to, '23:59', tenant.timezone);
     return this.prisma.db.booking.findMany({
