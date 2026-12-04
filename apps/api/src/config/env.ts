@@ -58,10 +58,18 @@ export const envSchema = z.object({
   /** Whole AI turn budget (§7.3) */
   AI_TURN_TIMEOUT_MS: z.coerce.number().int().positive().default(25_000),
 
+  /** AI provider for the agent and voice notes (§7): Google Gemini (default) or OpenAI-compatible */
+  AI_PROVIDER: z.enum(['gemini', 'openai']).default('gemini'),
+  GEMINI_API_KEY: z.string().default(''),
+  /** Override only for tests / mocks */
+  GEMINI_BASE_URL: z.string().url().default('https://generativelanguage.googleapis.com/v1beta'),
+  /** Gemini 3+ always reasons; this sets how much (latency and cost) */
+  AI_REASONING_EFFORT: z.enum(['minimal', 'low', 'medium', 'high']).default('low'),
   OPENAI_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
   OPENAI_API_KEY: z.string().default(''),
-  LLM_MODEL: z.string().default('gpt-4o-mini'),
-  STT_MODEL: z.string().default('whisper-1'),
+  /** Empty = provider default (gemini-3.5-flash-lite, or gpt-4o-mini / whisper-1 for OpenAI) */
+  LLM_MODEL: z.string().default(''),
+  STT_MODEL: z.string().default(''),
 
   TERMII_BASE_URL: z.string().url().default('https://api.ng.termii.com'),
   TERMII_API_KEY: z.string().default(''),

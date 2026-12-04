@@ -55,10 +55,14 @@ Each business's phone number id, WABA id and access token are **not** environmen
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Any OpenAI-compatible API (Azure OpenAI, a gateway) |
-| `OPENAI_API_KEY` | empty | Empty means the AI sends a fallback reply and hands the chat to staff |
-| `LLM_MODEL` | `gpt-4o-mini` | Chat model |
-| `STT_MODEL` | `whisper-1` | Voice-note transcription |
+| `AI_PROVIDER` | `gemini` | `gemini` (Google) or `openai` (OpenAI or any compatible API) |
+| `GEMINI_API_KEY` | empty | From Google AI Studio. Empty means the AI sends a fallback reply and hands the chat to staff |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Change only for tests (the mock server) |
+| `LLM_MODEL` | empty → `gemini-3.5-flash-lite` | Chat model. `gemini-3.8-flash` gives stronger answers at a higher price |
+| `STT_MODEL` | empty → `gemini-3.5-flash-lite` | Voice-note transcription model |
+| `AI_REASONING_EFFORT` | `low` | `minimal`, `low`, `medium` or `high`. Gemini 3+ always reasons; higher is slower and costs more |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Only with `AI_PROVIDER=openai` |
+| `OPENAI_API_KEY` | empty | Only with `AI_PROVIDER=openai` (models then default to `gpt-4o-mini` and `whisper-1`) |
 | `AI_TURN_TIMEOUT_MS` | `25000` | Time budget for one AI turn |
 
 ## SMS (Termii)

@@ -14,6 +14,7 @@
 | Templates created by hand in Meta | Submitted automatically on connect | Otherwise every new business needs manual setup |
 | Access revoked when the 15-minute token expires | Live checks on every request (20-second cache) | Suspension, disabling and removal must take effect immediately |
 | Embedded Signup "later" (§16); businesses' own Meta billing implied | Embedded Signup built now; **P3 Hub pays Meta** through a Solution Partner credit line | Asking small businesses to add a card in Meta would put them off. Each business still uses its own number |
+| OpenAI (`gpt-4o-mini`, Whisper) | **Google Gemini** (`gemini-3.5-flash-lite`) for chat and voice notes; OpenAI still selectable | P3 Hub's choice. Gemini also understands Nigerian languages in voice notes directly |
 | Graph API v21.0 | v27.0 | Current version; Embedded Signup v2 and v3 are deprecated |
 
 ## Assumptions to confirm
@@ -49,7 +50,7 @@
 - Tech Provider approval and the Embedded Signup configuration.
 - **A way to pay Meta for businesses:** become a Solution Partner with a credit line, or agree a Multi-Partner Solution with a BSP.
 - Confirm the credit-line **currency** (USD by default; Meta offers no NGN) and budget for Meta's Utility template rates in Nigeria.
-- OpenAI key.
+- Gemini API key, on a **paid** Google Cloud project (free-tier prompts may be used by Google).
 - Termii key and approved sender id.
 - Uptime monitor and Sentry projects.
 - Off-site backup bucket.

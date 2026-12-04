@@ -30,7 +30,7 @@ pnpm dev                            # API :3001 + worker + web :3000
 
 Seed logins (password `DemoPassword123!`): `owner@glow-salon.test`, `owner@palm-suites.test`, and the P3 Hub platform admin `admin@p3hub.test`.
 
-Without Meta, OpenAI or Termii keys the backend still runs. SMS is logged instead of sent, the OTP endpoint returns `devCode` outside production, and the AI agent falls back to a polite "a staff member will reply" message and escalates.
+Without Meta, Gemini or Termii keys the backend still runs. SMS is logged instead of sent, the OTP endpoint returns `devCode` outside production, and the AI agent falls back to a polite "a staff member will reply" message and escalates.
 
 Dev Postgres is on **5433**, so it doesn't clash with a local Postgres on 5432.
 
@@ -46,7 +46,7 @@ apps/api        NestJS API + BullMQ worker (one image, two entrypoints: dist/mai
   src/bookings/ availability engine (slots + room nights), create/cancel/reschedule/status (§8)
   src/customers/ customer list/search, CSV export, NDPA export + erase (§13)
   src/whatsapp/ Meta webhook (§6.1–6.2), Graph client, inbound pipeline: idempotency, STOP/START, voice notes, echoes (§6)
-  src/ai/       agent loop, 13 tools, price guardrail, LLM + Whisper clients (§7)
+  src/ai/       agent loop, 13 tools, price guardrail, Gemini chat + voice-note transcription clients (§7)
   src/conversations/ inbox, staff replies, takeover/release, handoff keywords + auto-release (§6.4)
   src/notifications/ WhatsApp → template → SMS delivery, reminders, quiet hours, owner alerts (§9)
   src/queue/    LineSkip: join, wait estimates, call next, no-show expiry, "almost your turn" alerts (§10)
@@ -76,7 +76,7 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 | `pnpm --filter @p3/api test:e2e:platform` | P3 Hub admin end to end (needs `pnpm dev` + `pnpm db:seed`): onboarding, plans and seat caps, support session, suspension, disabling users, admins, audit |
 | `pnpm --filter @p3/api platform:admin -- <email> [name]` | Make someone a P3 Hub platform admin; a new account takes its password from `PLATFORM_ADMIN_PASSWORD` |
 | `pnpm --filter @p3/api test:e2e:onboarding` | Embedded Signup (cloud and coexistence), P3 Hub credit line attach and verify, `PARTNER_REMOVED`, payment refusal, platform billing view (mock Meta on :4599; variables in [docs/backend/09-testing.md](docs/backend/09-testing.md)) |
-| `pnpm --filter @p3/api test:e2e:whatsapp` | Signed webhook → AI → WhatsApp reply, handoff, staff reply, using mock OpenAI/Graph on :4599 (start the API with `OPENAI_BASE_URL=http://localhost:4599/v1`, `META_GRAPH_BASE_URL=http://localhost:4599`, `OPENAI_API_KEY=sk-test`) |
+| `pnpm --filter @p3/api test:e2e:whatsapp` | Signed webhook → AI → WhatsApp reply, handoff, staff reply, using mock Gemini/Graph on :4599 (start the API with `GEMINI_BASE_URL=http://localhost:4599/v1beta`, `GEMINI_API_KEY=test-key`, `META_GRAPH_BASE_URL=http://localhost:4599`) |
 | `pnpm db:migrate` | `prisma migrate dev` with the root `.env` |
 | `pnpm db:studio` | Prisma Studio |
 
@@ -103,7 +103,7 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 - **Notifications:** booking confirmations, 24 h / 2 h reminders (hotels: the day before), cancellations, queue alerts and owner alerts. Each goes out as WhatsApp text inside the window, an approved template outside it, then SMS, with retries and quiet hours.
 - **WhatsApp templates (§6.5), automatic:** connecting WhatsApp submits the five reminder templates (`TEMPLATE_DEFS` in `src/notifications/templates.ts`) to the business's WhatsApp Business Account. Meta's decision arrives by webhook, and an hourly sync covers any missed webhooks. A template is used only while it is approved and still Utility; otherwise reminders go by SMS. Rejected or paused templates can be edited and resubmitted from `POST /api/admin/integrations/whatsapp/templates/submit {"resubmit": true}`, or by P3 Hub under `/api/platform/tenants/:id/integrations/whatsapp/templates`. **In the Meta app's webhook settings, subscribe to `message_template_status_update` and `template_category_update` as well as `messages`.**
 - **Public portal API:** phone OTP, booking with a signed manage link, and queue tickets with live status.
-- **Connect WhatsApp, P3 Hub pays (§16):** each business connects **its own number** through Meta's Embedded Signup, including coexistence with the WhatsApp Business app. No tokens to paste, and **businesses never add a card**: P3 Hub's Solution Partner credit line is attached to every business's account (`META_BILLING_MODE`), verified, and rechecked hourly. Payment refusals (Meta 131042) alert P3 Hub, and reminders fall back to SMS. AI and SMS already run on P3 Hub's own OpenAI and Termii keys. Routes: `GET /api/admin/integrations/whatsapp/signup-config`, `POST /api/admin/integrations/whatsapp/embedded-signup`, `GET /api/platform/billing`. Setup: [docs/backend/08-operations.md](docs/backend/08-operations.md#meta-whatsapp-cloud-api).
+- **Connect WhatsApp, P3 Hub pays (§16):** each business connects **its own number** through Meta's Embedded Signup, including coexistence with the WhatsApp Business app. No tokens to paste, and **businesses never add a card**: P3 Hub's Solution Partner credit line is attached to every business's account (`META_BILLING_MODE`), verified, and rechecked hourly. Payment refusals (Meta 131042) alert P3 Hub, and reminders fall back to SMS. AI and SMS already run on P3 Hub's own Gemini and Termii keys. Routes: `GET /api/admin/integrations/whatsapp/signup-config`, `POST /api/admin/integrations/whatsapp/embedded-signup`, `GET /api/platform/billing`. Setup: [docs/backend/08-operations.md](docs/backend/08-operations.md#meta-whatsapp-cloud-api).
 - **Security (§13):** hashed rotating refresh tokens, per-route rate limits, the WhatsApp token encrypted at rest, audit log, CSV formula-injection protection, and NDPA export/erase.
 
 **P3 Hub platform admin (§5 super-admin, §16): API complete** at `/api/platform`, for platform admins only. Every change is written to `audit_logs`.
@@ -119,13 +119,13 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 - **Ops:** an overview (businesses by status, vertical and plan, MRR, active businesses, businesses near their caps), queue health, retrying failed jobs, and listing and retrying failed notifications.
 - **Live enforcement:** each request rechecks suspension, disabled accounts, membership and role, and the platform-admin flag (cached in Redis for 20 seconds). Changes apply within seconds, not when the 15-minute token expires.
 
-**Not built yet:** the dashboard, portal and P3 Hub admin screens beyond the scaffold (the API they need is in place), and real accounts: a Meta app with an approved number and the five message templates from §9, an OpenAI key, and a Termii key and sender ID.
+**Not built yet:** the dashboard, portal and P3 Hub admin screens beyond the scaffold (the API they need is in place), and real accounts: a Meta app with an approved number and the five message templates from §9, a Gemini API key, and a Termii key and sender ID.
 
 ## Deploying (§14)
 
 1. **VPS:** Ubuntu 24.04, 4 vCPU / 8 GB / 80 GB. Run as root: `SSH_PUBKEY="ssh-ed25519 …" bash infra/scripts/provision-vps.sh`
 2. **DNS:** point `APP_DOMAIN` and `API_DOMAIN` at the server.
-3. As the deploy user, in `/opt/p3-frontdesk`: create `.env` (`node infra/scripts/init-env.mjs`), then set `NODE_ENV=production`, the domains, the `NEXT_PUBLIC_*` URLs, Meta, OpenAI, Termii and backup values, and `IMAGE_REGISTRY=ghcr.io/<github-owner>`.
+3. As the deploy user, in `/opt/p3-frontdesk`: create `.env` (`node infra/scripts/init-env.mjs`), then set `NODE_ENV=production`, the domains, the `NEXT_PUBLIC_*` URLs, Meta, Gemini, Termii and backup values, and `IMAGE_REGISTRY=ghcr.io/<github-owner>`.
 4. `bash infra/scripts/init-letsencrypt.sh` (add `--staging` for a dry run)
 5. `bash infra/scripts/deploy.sh <git-sha>` pulls the images, runs migrations, starts the stack and checks `/api/health`.
 

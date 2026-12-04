@@ -55,7 +55,7 @@ Code: [inbound.service.ts](../../apps/api/src/whatsapp/inbound.service.ts).
 5. **Coexistence echoes:** a message the owner sends from the WhatsApp Business app on their phone arrives as an echo. It is stored as a staff reply and the chat switches to **HUMAN**, so the AI doesn't talk over the owner.
 6. **Customer message:**
    - **STOP** (or UNSUBSCRIBE): the customer is opted out of SMS and reminders, and pending reminders are cancelled. **START** opts them back in.
-   - **Voice notes** are transcribed (Whisper) on the `stt` queue, then handled like text.
+   - **Voice notes** are transcribed by Gemini on the `stt` queue (the OGG audio is sent as is; Yoruba, Igbo, Hausa and Pidgin are kept in the original language), then handled like text.
    - **Button and list taps** (e.g. a time slot) are turned into text the AI understands.
    - If the chat is in **HUMAN** mode, nothing more happens: staff answer from the inbox.
    - **Handoff keywords** (defaults: manager, human, real person, speak to someone, customer care, agent, oga, …, plus the business's own list) send the chat to staff with a holding reply.
@@ -70,7 +70,7 @@ Code: [agent.service.ts](../../apps/api/src/ai/agent.service.ts), [tools.ts](../
 - **Context:**
   - The system prompt includes the business's name, type, tone, hours and policies, the customer's name and phone, and their upcoming bookings.
   - The last 20 messages are included, with a note about older ones.
-- **Loop:** up to 5 rounds of "model calls tools → tools run → model continues", with a time budget of `AI_TURN_TIMEOUT_MS` (default 25 s). The model is OpenAI-compatible (`LLM_MODEL`, default `gpt-4o-mini`) and can be switched with environment variables.
+- **Loop:** up to 5 rounds of "model calls tools → tools run → model continues", with a time budget of `AI_TURN_TIMEOUT_MS` (default 25 s). The model is **Google Gemini** (`LLM_MODEL`, default `gemini-3.5-flash-lite`), called through Gemini's OpenAI-compatible endpoint with tool calling. Gemini's thought signatures are sent back with each tool call, as Gemini 3+ requires; reasoning is kept at `AI_REASONING_EFFORT` (default `low`). `AI_PROVIDER=openai` switches back to OpenAI.
 - **Tools:** every argument is validated with zod before it runs, and every tool works only within the current business.
 
 | Tool | Does |
@@ -152,7 +152,7 @@ Code: [onboarding.service.ts](../../apps/api/src/whatsapp/onboarding.service.ts)
 
 **Each business uses its own number.** Each business has its own WhatsApp Business Account (WABA) under its own Meta business. Customers see the business's name and number, not P3 Hub's.
 
-**Businesses never add a card. P3 Hub pays** for every business's Meta messages, and also for AI (OpenAI) and SMS (Termii), which run on P3 Hub's own API keys.
+**Businesses never add a card. P3 Hub pays** for every business's Meta messages, and also for AI (Gemini) and SMS (Termii), which run on P3 Hub's own API keys.
 
 **Connecting (Embedded Signup):**
 1. The owner taps **Connect WhatsApp** in the dashboard.

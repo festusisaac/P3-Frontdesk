@@ -94,10 +94,11 @@ These are the only parts that need P3 Hub's own accounts. Everything else is rea
 7. **Manual connection** (support, or before Embedded Signup is approved): a system-user token with `whatsapp_business_messaging` and `whatsapp_business_management`, through `PUT /api/admin/integrations/whatsapp` or `PUT /api/platform/tenants/:id/integrations/whatsapp`. Billing is attached the same way.
 8. **Templates:** nothing to do by hand. They're submitted automatically on connect; watch their status at `GET …/integrations/whatsapp/templates`.
 
-### OpenAI
+### Google Gemini (AI)
 
-- Create an API key and set `OPENAI_API_KEY`. Optionally change `LLM_MODEL`.
-- Any OpenAI-compatible provider works through `OPENAI_BASE_URL`.
+- Create an API key in Google AI Studio (aistudio.google.com/apikey) under P3 Hub's Google account and set `GEMINI_API_KEY`.
+- **Turn on billing** for the Google Cloud project behind the key. On the free tier Google may use prompts to improve its products, and that must not happen with customer chats (NDPA). The paid tier also has higher rate limits.
+- Optionally change `LLM_MODEL` (e.g. `gemini-3.8-flash`). Google retires models regularly; check its deprecations page before a model's shutdown date.
 
 ### Termii (SMS)
 

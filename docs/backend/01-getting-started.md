@@ -48,13 +48,13 @@ The seed refuses to run when `NODE_ENV=production`.
 
 ## Running without external accounts
 
-The backend runs fully without Meta, OpenAI or Termii keys:
+The backend runs fully without Meta, Gemini or Termii keys:
 
 | Missing | What happens instead |
 |---|---|
 | Termii key | SMS is written to the log instead of sent |
 | Termii key (OTP) | `POST /api/public/:slug/otp/send` returns `devCode` in the response, outside production |
-| OpenAI key | The AI replies "a team member will get back to you shortly" and hands the chat to staff |
+| Gemini key (`GEMINI_API_KEY`) | The AI replies "a team member will get back to you shortly" and hands the chat to staff |
 | Meta credentials | WhatsApp sends fail, and delivery falls back to SMS (or the log) |
 
 To exercise WhatsApp and the AI locally, use the mock-server e2e test ([Testing](09-testing.md)).

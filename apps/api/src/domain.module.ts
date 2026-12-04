@@ -1,6 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { AgentService } from './ai/agent.service';
-import { LlmClient, SttClient } from './ai/llm.client';
+import { AiProvider, LlmClient, SttClient } from './ai/llm.client';
 import { AiTools } from './ai/tools';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
@@ -61,6 +61,7 @@ export const DOMAIN_PROVIDERS = [
   AvailabilityService,
   BookingsService,
   QueueService,
+  AiProvider,
   LlmClient,
   SttClient,
   AiTools,

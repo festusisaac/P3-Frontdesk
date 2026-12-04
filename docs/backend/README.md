@@ -13,7 +13,7 @@ This documents the backend as built: the API, background worker, database, infra
 | 5 | [P3 Hub platform admin](05-platform-admin.md) | run the platform: businesses, plans and limits, usage, support, suspension |
 | 6 | [Data model](06-data-model.md) | work with the database: tables, guarantees, migrations |
 | 7 | [Configuration](07-configuration.md) | set environment variables |
-| 8 | [Operations and go-live](08-operations.md) | deploy, back up, monitor, and connect Meta, OpenAI and Termii |
+| 8 | [Operations and go-live](08-operations.md) | deploy, back up, monitor, and connect Meta, Gemini and Termii |
 | 9 | [Testing](09-testing.md) | run or extend the test suites |
 | 10 | [Decisions, deviations and what's left](10-decisions-and-open-items.md) | see where the build differs from the spec, what was assumed, and what remains |
 
@@ -37,7 +37,7 @@ This documents the backend as built: the API, background worker, database, infra
 | P3 Hub platform admin API: plans, caps, usage, support, suspension (§5, §16) | Done |
 | WhatsApp Embedded Signup (own number, coexistence) with **P3 Hub paying Meta** (§16) | Done: needs P3 Hub's Meta Solution Partner set-up |
 | Dashboard, portal and P3 Hub **screens** | Not built: the pages are scaffolds; the API they need is ready |
-| Real external accounts: Meta app, OpenAI, Termii | Pending: they need P3 Hub's accounts |
+| Real external accounts: Meta app, Gemini, Termii | Pending: they need P3 Hub's accounts |
 
 ## Numbers
 
@@ -51,6 +51,6 @@ This documents the backend as built: the API, background worker, database, infra
 - **6 background queues** and **5 recurring jobs**.
 - **26 database tables** over 6 migrations.
 - **Tests:**
-  - 27 unit tests
+  - 33 unit tests
   - 4 database tests
   - 4 end-to-end suites (about 140 checks against a running API)

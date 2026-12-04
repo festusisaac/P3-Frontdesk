@@ -1,5 +1,5 @@
-// WhatsApp → AI end-to-end test with mock OpenAI + Meta Graph servers on :4599.
-// Start the API + worker with: OPENAI_BASE_URL=http://localhost:4599/v1 META_GRAPH_BASE_URL=http://localhost:4599 OPENAI_API_KEY=sk-test
+// WhatsApp → AI end-to-end test with mock Gemini + Meta Graph servers on :4599.
+// Start the API + worker with: GEMINI_BASE_URL=http://localhost:4599/v1beta GEMINI_API_KEY=test-key META_GRAPH_BASE_URL=http://localhost:4599
 // then run: pnpm --filter @p3/api test:e2e:whatsapp
 // Mock OpenAI + Meta Graph on :4599, then drive a signed WhatsApp webhook through the real API + worker.
 import http from 'node:http';
@@ -23,10 +23,10 @@ const mock = http.createServer(async (req, res) => {
   const json = body ? JSON.parse(body) : {};
   const reply = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.url.endsWith('/chat/completions')) {
-    llmCalls.push(json);
+    llmCalls.push({ ...json, url: req.url, auth: req.headers.authorization });
     const last = json.messages.at(-1);
     if (last.role === 'user') {
-      return reply({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_services', arguments: '{}' } }] } }] });
+      return reply({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_services', arguments: '{}' }, extra_content: { google: { thought_signature: 'sig-123' } } }] } }] });
     }
     // after the tool result: answer with the real price (₦5,000 = 500000 kobo) — passes the price guardrail
     return reply({ choices: [{ message: { role: 'assistant', content: 'A haircut costs ₦5,000 and takes 30 minutes. Would you like to book?' } }] });
@@ -142,6 +142,8 @@ const textReply = await waitFor(() => sent.find((m) => m.type === 'text' && m.to
 ok(!!textReply && textReply.text.body.includes('₦5,000'), 'AI reply delivered over WhatsApp', { sent, llmCalls: llmCalls.length });
 ok(llmCalls.length >= 2 && llmCalls[0].tools?.some((t) => t.function.name === 'list_services'), 'agent used tools (2 LLM rounds)', llmCalls.length);
 ok(llmCalls[0]?.messages?.[0]?.content?.includes('WA Smoke'), 'system prompt names the business');
+ok(llmCalls[0]?.url === '/v1beta/openai/chat/completions' && llmCalls[0].auth === 'Bearer test-key' && llmCalls[0].model?.startsWith('gemini') && llmCalls[0].reasoning_effort, 'Gemini OpenAI-compatible endpoint, model and reasoning effort', { url: llmCalls[0]?.url, model: llmCalls[0]?.model });
+ok(llmCalls[1]?.messages?.find((m) => m.tool_calls)?.tool_calls?.[0]?.extra_content?.google?.thought_signature === 'sig-123', 'Gemini thought signature sent back with the tool call');
 
 // Duplicate delivery of the same event is ignored (idempotency)
 const before = sent.length;

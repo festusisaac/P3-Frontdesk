@@ -164,7 +164,8 @@ export class AgentService {
       const msg = await call();
       if (msg.tool_calls?.length) {
         if (round === MAX_ROUNDS) break; // §7.3: stop after 5 tool rounds
-        messages.push({ role: 'assistant', content: msg.content ?? null, tool_calls: msg.tool_calls });
+        // Send the assistant turn back unchanged: Gemini needs its thought signatures (extra_content)
+        messages.push({ ...msg, role: 'assistant', content: msg.content ?? null, tool_calls: msg.tool_calls });
         for (const tc of msg.tool_calls) {
           const outcome = await this.tools.execute(defs, tc.function.name, tc.function.arguments, ctx);
           let args: unknown = tc.function.arguments;
