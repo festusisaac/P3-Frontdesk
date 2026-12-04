@@ -25,6 +25,8 @@ const STOP_WORDS = new Set(['stop', 'unsubscribe', 'stop all', 'opt out']);
 const START_WORDS = new Set(['start', 'unstop', 'subscribe']);
 const MAX_VOICE_SECONDS = 180;
 const LOCK_MS = 30_000;
+/** A chat handed over only because the AI failed goes back to the AI on the next message after this long */
+const AI_RETRY_AFTER_MS = 10 * 60_000;
 
 interface WaMessage {
   id: string;
@@ -260,7 +262,14 @@ export class InboundService {
     }
 
     const fresh = await this.prisma.db.conversation.findUniqueOrThrow({ where: { id: conv.id } });
-    if (fresh.mode === 'HUMAN') return; // staff reply from the inbox
+    if (fresh.mode === 'HUMAN') {
+      // Handed over only because the AI broke, and no staff member has replied since: after a short
+      // pause give the AI another go instead of leaving the customer unanswered for hours.
+      const technical = fresh.handoffReason === 'AI unavailable' && fresh.handoffAt;
+      const staffReplied = fresh.lastStaffReplyAt && fresh.handoffAt && fresh.lastStaffReplyAt > fresh.handoffAt;
+      if (!technical || staffReplied || Date.now() - fresh.handoffAt!.getTime() < AI_RETRY_AFTER_MS) return; // staff reply from the inbox
+      await this.handoff.toAi(fresh.id);
+    }
 
     const settings = await this.prisma.db.tenantSettings.findUnique({ where: { tenantId: conv.tenantId } });
     if (matchesHandoff(text, settings?.handoffKeywords ?? [])) {
@@ -286,6 +295,11 @@ export class InboundService {
       // A newer message arrived while we waited: its own turn will answer both
       const latest = await this.prisma.db.message.findFirst({ where: { conversationId: conv.id, direction: 'in' }, orderBy: { createdAt: 'desc' } });
       if (latest && latest.id !== msg.id && latest.createdAt > msg.createdAt) return;
+      // The AI is about to answer: show "typing…" so the wait feels short
+      if (msg.waMessageId) {
+        const cred = await this.wa.credentials(conv.tenantId);
+        if (cred) void this.wa.markRead(cred, msg.waMessageId, true);
+      }
       await this.runAgent(conv.id, customer);
     } finally {
       // Release only our own lock

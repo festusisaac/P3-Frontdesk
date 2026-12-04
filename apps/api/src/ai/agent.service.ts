@@ -7,7 +7,7 @@ import { hoursSummary } from '../common/time';
 import { BookingsService } from '../bookings/bookings.service';
 import { AppConfig } from '../config/app-config';
 import type { WaInteractive } from '../whatsapp/whatsapp.client';
-import { checkPrices } from './guardrails';
+import { checkPrices, toWhatsAppText } from './guardrails';
 import { ChatMessage, LlmClient } from './llm.client';
 import { AiTools, ToolContext, ToolDef } from './tools';
 
@@ -57,6 +57,7 @@ export function buildSystemPrompt(o: {
     '',
     'Rules:',
     '- Reply in short, friendly, natural Nigerian English. Max 3 short sentences unless listing options.',
+    '- This is WhatsApp: plain text only. For bold use *single asterisks*; no Markdown headings, tables or **double asterisks**.',
     '- You understand Nigerian Pidgin and Hausa. Reply in English, or in simple Pidgin if the customer writes only in Pidgin.',
     '- NEVER state a price, availability, room count, policy or address unless it came from a tool result in this conversation.',
     o.tenant.vertical === 'hotel'
@@ -203,7 +204,7 @@ export class AgentService {
         return { text: SAFE_PRICE_REPLY, toolLog, tokensIn, tokensOut, escalated: true, escalationReason: 'price guardrail' };
       }
 
-      return { text, interactive: slots?.length ? this.slotPicker(slots) : undefined, toolLog, tokensIn, tokensOut, escalated: false };
+      return { text: toWhatsAppText(text), interactive: slots?.length ? this.slotPicker(slots) : undefined, toolLog, tokensIn, tokensOut, escalated: false };
     }
 
     // Ran out of rounds or got an empty answer → apologise and escalate (§7.3 step 4)

@@ -9,7 +9,9 @@ import fs from 'node:fs';
 
 const envFile = process.argv[2] ?? new URL('../../../../.env', import.meta.url);
 const env = Object.fromEntries(fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
-const API = 'http://localhost:3001/api';
+// E2E_BASE_URL lets tests run against a separate API (e.g. :3002) instead of the live one
+const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3001';
+const API = `${BASE}/api`;
 const run = Date.now().toString(36);
 const stamp = Date.now().toString();
 const WABA_A = '8' + stamp.slice(-11), PHONE_A = '6' + stamp.slice(-11);
@@ -66,7 +68,7 @@ const waitFor = async (fn, ms = 20000) => { const end = Date.now() + ms; while (
 async function webhook(payload) {
   const raw = JSON.stringify(payload);
   const sig = 'sha256=' + crypto.createHmac('sha256', env.META_APP_SECRET).update(raw).digest('hex');
-  return fetch('http://localhost:3001/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
+  return fetch(`${BASE}/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
 }
 const register = async (tag, vertical = 'salon') => {
   const r = await call('POST', '/auth/register', { body: { name: 'Owner', email: `es-${tag}-${run}@example.com`, password: 'correct-horse-battery', business: { name: `ES ${tag}`, slug: `es-${tag}-${run}`, vertical } } });

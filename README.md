@@ -46,7 +46,7 @@ apps/api        NestJS API + BullMQ worker (one image, two entrypoints: dist/mai
   src/bookings/ availability engine (slots + room nights), create/cancel/reschedule/status (§8)
   src/customers/ customer list/search, CSV export, NDPA export + erase (§13)
   src/whatsapp/ Meta webhook (§6.1–6.2), Graph client, inbound pipeline: idempotency, STOP/START, voice notes, echoes (§6)
-  src/ai/       agent loop, 13 tools, price guardrail, Gemini chat + voice-note transcription clients (§7)
+  src/ai/       agent loop, 13 tools, price guardrail, Groq/Gemini chat with fallback + voice-note transcription (§7)
   src/conversations/ inbox, staff replies, takeover/release, handoff keywords + auto-release (§6.4)
   src/notifications/ WhatsApp → template → SMS delivery, reminders, quiet hours, owner alerts (§9)
   src/queue/    LineSkip: join, wait estimates, call next, no-show expiry, "almost your turn" alerts (§10)
@@ -76,7 +76,7 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 | `pnpm --filter @p3/api test:e2e:platform` | P3 Hub admin end to end (needs `pnpm dev` + `pnpm db:seed`): onboarding, plans and seat caps, support session, suspension, disabling users, admins, audit |
 | `pnpm --filter @p3/api platform:admin -- <email> [name]` | Make someone a P3 Hub platform admin; a new account takes its password from `PLATFORM_ADMIN_PASSWORD` |
 | `pnpm --filter @p3/api test:e2e:onboarding` | Embedded Signup (cloud and coexistence), P3 Hub credit line attach and verify, `PARTNER_REMOVED`, payment refusal, platform billing view (mock Meta on :4599; variables in [docs/backend/09-testing.md](docs/backend/09-testing.md)) |
-| `pnpm --filter @p3/api test:e2e:whatsapp` | Signed webhook → AI → WhatsApp reply, handoff, staff reply, using mock Gemini/Graph on :4599 (start the API with `GEMINI_BASE_URL=http://localhost:4599/v1beta`, `GEMINI_API_KEY=test-key`, `META_GRAPH_BASE_URL=http://localhost:4599`) |
+| `pnpm --filter @p3/api test:e2e:whatsapp` | Signed webhook → AI → WhatsApp reply, handoff, staff reply, using mock Groq/Gemini/Graph on :4599 (start the API with the variables in [docs/backend/09-testing.md](docs/backend/09-testing.md)) |
 | `pnpm db:migrate` | `prisma migrate dev` with the root `.env` |
 | `pnpm db:studio` | Prisma Studio |
 

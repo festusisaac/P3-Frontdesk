@@ -14,7 +14,7 @@
 | Templates created by hand in Meta | Submitted automatically on connect | Otherwise every new business needs manual setup |
 | Access revoked when the 15-minute token expires | Live checks on every request (20-second cache) | Suspension, disabling and removal must take effect immediately |
 | Embedded Signup "later" (§16); businesses' own Meta billing implied | Embedded Signup built now; **P3 Hub pays Meta** through a Solution Partner credit line | Asking small businesses to add a card in Meta would put them off. Each business still uses its own number |
-| OpenAI (`gpt-4o-mini`, Whisper) | **Google Gemini** (`gemini-3.5-flash-lite`) for chat and voice notes; OpenAI still selectable | P3 Hub's choice. Gemini also understands Nigerian languages in voice notes directly |
+| OpenAI (`gpt-4o-mini`, Whisper) | Chat on **Groq** (`openai/gpt-oss-120b`) with **Gemini** (`gemini-3.1-flash-lite`) as fallback; voice notes on Gemini; OpenAI still selectable | P3 Hub's choice: Groq for speed; Gemini for reliability and for Yoruba, Igbo and Hausa voice notes |
 | Graph API v21.0 | v27.0 | Current version; Embedded Signup v2 and v3 are deprecated |
 
 ## Assumptions to confirm
@@ -51,6 +51,7 @@
 - **A way to pay Meta for businesses:** become a Solution Partner with a credit line, or agree a Multi-Partner Solution with a BSP.
 - Confirm the credit-line **currency** (USD by default; Meta offers no NGN) and budget for Meta's Utility template rates in Nigeria.
 - Gemini API key, on a **paid** Google Cloud project (free-tier prompts may be used by Google).
+- Groq API key, on the **Developer plan** for real traffic: the free tier allows about 8,000 tokens a minute, which is roughly one AI reply a minute (the rest go to Gemini).
 - Termii key and approved sender id.
 - Uptime monitor and Sentry projects.
 - Off-site backup bucket.

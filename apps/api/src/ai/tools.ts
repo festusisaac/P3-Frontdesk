@@ -149,16 +149,26 @@ export class AiTools {
   private listServices(): ToolDef {
     return {
       name: 'list_services',
-      description: 'List services with their real prices, durations and service_id. Call before quoting any price.',
+      description: 'List services with their real prices, durations and service_id. Call before quoting any price. Optional search matches the service name or category.',
       schema: z.object({ category: z.string().max(60).optional() }),
       run: async ({ category }) => {
-        const rows = await this.prisma.db.service.findMany({
-          where: { isActive: true, ...(category ? { category: { contains: category, mode: 'insensitive' } } : {}) },
-          include: { resourceServices: { include: { resource: { select: { id: true, name: true, isActive: true } } } } },
-          orderBy: [{ category: 'asc' }, { name: 'asc' }],
-          take: 40,
-        });
+        const find = (q?: string) =>
+          this.prisma.db.service.findMany({
+            where: {
+              isActive: true,
+              ...(q ? { OR: [{ category: { contains: q, mode: 'insensitive' as const } }, { name: { contains: q, mode: 'insensitive' as const } }] } : {}),
+            },
+            include: { resourceServices: { include: { resource: { select: { id: true, name: true, isActive: true } } } } },
+            orderBy: [{ category: 'asc' }, { name: 'asc' }],
+            take: 40,
+          });
+        const search = category?.trim();
+        let rows = await find(search);
+        // Nothing matched (e.g. "haircut" vs category "Hair"): return the whole list so the model needn't search again
+        const unmatched = !!search && rows.length === 0;
+        if (unmatched) rows = await find();
         return {
+          ...(unmatched ? { note: `No service matched "${search}". Here is the full list.` } : {}),
           services: rows.map((s) => ({
             service_id: s.id,
             name: s.name,

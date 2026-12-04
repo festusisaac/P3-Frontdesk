@@ -55,14 +55,21 @@ Each business's phone number id, WABA id and access token are **not** environmen
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `AI_PROVIDER` | `gemini` | `gemini` (Google) or `openai` (OpenAI or any compatible API) |
-| `GEMINI_API_KEY` | empty | From Google AI Studio. Empty means the AI sends a fallback reply and hands the chat to staff |
+| `LLM_PROVIDER` | `groq` | Chat: `groq`, `gemini` or `openai`. A provider with no key is skipped |
+| `LLM_FALLBACK_PROVIDER` | `gemini` | Used when the main one fails, is rate-limited (429), overloaded (503) or slower than `LLM_ATTEMPT_TIMEOUT_MS`. `none` retries the main one |
+| `STT_PROVIDER` | `gemini` | Voice notes. Gemini handles Yoruba, Igbo, Hausa and Pidgin; `groq` (Whisper) is faster but doesn't list those languages. Gemini is tried if it fails |
+| `GROQ_API_KEY` | empty | From console.groq.com/keys |
+| `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` | Change only for tests (the mock server) |
+| `GROQ_REASONING_EFFORT` | `low` | For Groq reasoning models (gpt-oss: `low`, `medium`, `high`) |
+| `GEMINI_API_KEY` | empty | From Google AI Studio. With no Groq or Gemini key, the AI sends a fallback reply and hands the chat to staff |
 | `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Change only for tests (the mock server) |
-| `LLM_MODEL` | empty → `gemini-3.5-flash-lite` | Chat model. `gemini-3.8-flash` gives stronger answers at a higher price |
-| `STT_MODEL` | empty → `gemini-3.5-flash-lite` | Voice-note transcription model |
-| `AI_REASONING_EFFORT` | `low` | `minimal`, `low`, `medium` or `high`. Gemini 3+ always reasons; higher is slower and costs more |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Only with `AI_PROVIDER=openai` |
-| `OPENAI_API_KEY` | empty | Only with `AI_PROVIDER=openai` (models then default to `gpt-4o-mini` and `whisper-1`) |
+| `LLM_MODEL` | provider default | Groq: `openai/gpt-oss-120b` (about 500 tokens/s, tool calling). Gemini: `gemini-3.1-flash-lite`. OpenAI: `gpt-4o-mini` |
+| `LLM_FALLBACK_MODEL` | provider default | Model for the fallback provider |
+| `LLM_ATTEMPT_TIMEOUT_MS` | `8000` | A first attempt slower than this is abandoned and the fallback tried |
+| `STT_MODEL` | provider default | Gemini: `gemini-3.1-flash-lite`. Groq: `whisper-large-v3-turbo`. OpenAI: `whisper-1` |
+| `AI_REASONING_EFFORT` | `minimal` | Gemini: `minimal`, `low`, `medium` or `high`. Gemini 3+ always reasons; higher is slower and costs more. `gemini-3.8-flash` needs `low` or above |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Only when a provider is `openai` |
+| `OPENAI_API_KEY` | empty | Only when a provider is `openai` |
 | `AI_TURN_TIMEOUT_MS` | `25000` | Time budget for one AI turn |
 
 ## SMS (Termii)

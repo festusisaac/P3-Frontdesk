@@ -1,5 +1,5 @@
-// WhatsApp → AI end-to-end test with mock Gemini + Meta Graph servers on :4599.
-// Start the API + worker with: GEMINI_BASE_URL=http://localhost:4599/v1beta GEMINI_API_KEY=test-key META_GRAPH_BASE_URL=http://localhost:4599
+// WhatsApp → AI end-to-end test with mock Groq + Gemini + Meta Graph servers on :4599.
+// Start the API + worker with: GROQ_BASE_URL=http://localhost:4599/groq/v1 GROQ_API_KEY=test-groq GEMINI_BASE_URL=http://localhost:4599/v1beta GEMINI_API_KEY=test-key META_GRAPH_BASE_URL=http://localhost:4599
 // then run: pnpm --filter @p3/api test:e2e:whatsapp
 // Mock OpenAI + Meta Graph on :4599, then drive a signed WhatsApp webhook through the real API + worker.
 import http from 'node:http';
@@ -8,13 +8,15 @@ import fs from 'node:fs';
 
 const envFile = process.argv[2] ?? new URL('../../../../.env', import.meta.url);
 const env = Object.fromEntries(fs.readFileSync(envFile, 'utf8').split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
-const API = 'http://localhost:3001/api';
+// E2E_BASE_URL lets tests run against a separate API (e.g. :3002) instead of the live one
+const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3001';
+const API = `${BASE}/api`;
 const run = Date.now().toString(36);
 const PHONE_ID = '1' + Date.now().toString().slice(-12);
 const WABA_ID = '9' + Date.now().toString().slice(-11);
 /** Templates the mock Meta account holds: name → { id, status, category } */
 const metaTemplates = new Map(); const templateEdits = [];
-const sent = []; const llmCalls = [];
+const sent = []; const llmCalls = []; let groqLimited = false;
 let fails = 0;
 const ok = (c, label, extra) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${label}`, c ? '' : JSON.stringify(extra)?.slice(0, 600)); if (!c) fails++; };
 
@@ -24,6 +26,8 @@ const mock = http.createServer(async (req, res) => {
   const reply = (o) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.url.endsWith('/chat/completions')) {
     llmCalls.push({ ...json, url: req.url, auth: req.headers.authorization });
+    // Groq's first call is rate-limited (free tier): the API must fall back to Gemini
+    if (req.url.startsWith('/groq/') && !groqLimited) { groqLimited = true; res.writeHead(429, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'Rate limit reached for tokens per minute', type: 'tokens' } })); }
     const last = json.messages.at(-1);
     if (last.role === 'user') {
       return reply({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'list_services', arguments: '{}' }, extra_content: { google: { thought_signature: 'sig-123' } } }] } }] });
@@ -76,7 +80,7 @@ ok(r.status === 200 && r.json.submitted.length === 0 && metaTemplates.size === 5
 async function signedPost(payload) {
   const raw = JSON.stringify(payload);
   const sig = 'sha256=' + crypto.createHmac('sha256', env.META_APP_SECRET).update(raw).digest('hex');
-  return fetch('http://localhost:3001/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
+  return fetch(`${BASE}/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
 }
 const templateEvent = (t, event, reason = 'NONE') => signedPost({ object: 'whatsapp_business_account', entry: [{ id: WABA_ID, time: Date.now(), changes: [{ field: 'message_template_status_update', value: {
   event, message_template_id: Number(t.id), message_template_name: t.name, message_template_language: t.language, reason } }] }] });
@@ -128,12 +132,12 @@ async function inbound(text) {
   } }] }] };
   const raw = JSON.stringify(payload);
   const sig = 'sha256=' + crypto.createHmac('sha256', env.META_APP_SECRET).update(raw).digest('hex');
-  const res = await fetch('http://localhost:3001/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
+  const res = await fetch(`${BASE}/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
   return { res, raw, sig };
 }
 
 // Bad signature is rejected
-r = await fetch('http://localhost:3001/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=deadbeef' }, body: '{}' });
+r = await fetch(`${BASE}/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=deadbeef' }, body: '{}' });
 ok(r.status === 401 || r.status === 403, 'unsigned webhook rejected', r.status);
 
 const first = await inbound('How much is a haircut?');
@@ -142,12 +146,14 @@ const textReply = await waitFor(() => sent.find((m) => m.type === 'text' && m.to
 ok(!!textReply && textReply.text.body.includes('₦5,000'), 'AI reply delivered over WhatsApp', { sent, llmCalls: llmCalls.length });
 ok(llmCalls.length >= 2 && llmCalls[0].tools?.some((t) => t.function.name === 'list_services'), 'agent used tools (2 LLM rounds)', llmCalls.length);
 ok(llmCalls[0]?.messages?.[0]?.content?.includes('WA Smoke'), 'system prompt names the business');
-ok(llmCalls[0]?.url === '/v1beta/openai/chat/completions' && llmCalls[0].auth === 'Bearer test-key' && llmCalls[0].model?.startsWith('gemini') && llmCalls[0].reasoning_effort, 'Gemini OpenAI-compatible endpoint, model and reasoning effort', { url: llmCalls[0]?.url, model: llmCalls[0]?.model });
-ok(llmCalls[1]?.messages?.find((m) => m.tool_calls)?.tool_calls?.[0]?.extra_content?.google?.thought_signature === 'sig-123', 'Gemini thought signature sent back with the tool call');
+ok(llmCalls[0]?.url === '/groq/v1/chat/completions' && llmCalls[0].auth === 'Bearer test-groq' && llmCalls[0].model === 'openai/gpt-oss-120b', 'Groq tried first', { url: llmCalls[0]?.url, model: llmCalls[0]?.model });
+ok(llmCalls[1]?.url === '/v1beta/openai/chat/completions' && llmCalls[1].auth === 'Bearer test-key' && llmCalls[1].model?.startsWith('gemini') && llmCalls[1].reasoning_effort, 'Groq rate limit → Gemini fallback answered', { url: llmCalls[1]?.url, model: llmCalls[1]?.model });
+const back = llmCalls[2]?.messages?.find((m) => m.tool_calls);
+ok(llmCalls[2]?.url === '/groq/v1/chat/completions' && back && back.tool_calls[0].extra_content === undefined, 'next round back on Groq, without Gemini-only fields', { url: llmCalls[2]?.url, back });
 
 // Duplicate delivery of the same event is ignored (idempotency)
 const before = sent.length;
-await fetch('http://localhost:3001/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': first.sig }, body: first.raw });
+await fetch(`${BASE}/webhooks/whatsapp`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': first.sig }, body: first.raw });
 await new Promise((r) => setTimeout(r, 3000));
 ok(sent.length === before, 'duplicate webhook ignored', { before, after: sent.length });
 

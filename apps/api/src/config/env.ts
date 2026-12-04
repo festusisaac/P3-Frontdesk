@@ -58,17 +58,32 @@ export const envSchema = z.object({
   /** Whole AI turn budget (§7.3) */
   AI_TURN_TIMEOUT_MS: z.coerce.number().int().positive().default(25_000),
 
-  /** AI provider for the agent and voice notes (§7): Google Gemini (default) or OpenAI-compatible */
-  AI_PROVIDER: z.enum(['gemini', 'openai']).default('gemini'),
+  /**
+   * AI (§7). Chat: LLM_PROVIDER, retried on LLM_FALLBACK_PROVIDER. Voice notes: STT_PROVIDER (then Gemini).
+   * A provider without an API key is skipped.
+   */
+  LLM_PROVIDER: z.enum(['groq', 'gemini', 'openai']).default('groq'),
+  LLM_FALLBACK_PROVIDER: z.enum(['groq', 'gemini', 'openai', 'none']).default('gemini'),
+  STT_PROVIDER: z.enum(['groq', 'gemini', 'openai']).default('gemini'),
+  GROQ_API_KEY: z.string().default(''),
+  /** Override only for tests / mocks */
+  GROQ_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
+  /** For Groq reasoning models (gpt-oss: low, medium, high) */
+  GROQ_REASONING_EFFORT: z.enum(['none', 'default', 'low', 'medium', 'high']).default('low'),
   GEMINI_API_KEY: z.string().default(''),
   /** Override only for tests / mocks */
   GEMINI_BASE_URL: z.string().url().default('https://generativelanguage.googleapis.com/v1beta'),
-  /** Gemini 3+ always reasons; this sets how much (latency and cost) */
-  AI_REASONING_EFFORT: z.enum(['minimal', 'low', 'medium', 'high']).default('low'),
+  /** Gemini 3+ always reasons; this sets how much (latency and cost). gemini-3.8-flash needs low or above */
+  AI_REASONING_EFFORT: z.enum(['minimal', 'low', 'medium', 'high']).default('minimal'),
   OPENAI_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
   OPENAI_API_KEY: z.string().default(''),
-  /** Empty = provider default (gemini-3.5-flash-lite, or gpt-4o-mini / whisper-1 for OpenAI) */
+  /** Empty = provider default: groq openai/gpt-oss-120b, gemini gemini-3.1-flash-lite, openai gpt-4o-mini */
   LLM_MODEL: z.string().default(''),
+  /** Model on LLM_FALLBACK_PROVIDER, tried when the main one fails, is rate-limited (429), overloaded (503) or stalls. Empty = provider default */
+  LLM_FALLBACK_MODEL: z.string().default(''),
+  /** Give up on a stalled first LLM attempt after this long and retry (turn budget: AI_TURN_TIMEOUT_MS) */
+  LLM_ATTEMPT_TIMEOUT_MS: z.coerce.number().int().positive().default(8_000),
+  /** Empty = provider default: gemini gemini-3.1-flash-lite, groq whisper-large-v3-turbo, openai whisper-1 */
   STT_MODEL: z.string().default(''),
 
   TERMII_BASE_URL: z.string().url().default('https://api.ng.termii.com'),

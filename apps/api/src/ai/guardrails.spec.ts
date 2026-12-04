@@ -1,4 +1,4 @@
-import { checkPrices, extractAmounts } from './guardrails';
+import { checkPrices, extractAmounts, toWhatsAppText } from './guardrails';
 
 describe('price guardrail (§7.4)', () => {
   it('reads Nigerian price formats as kobo', () => {
@@ -28,5 +28,13 @@ describe('price guardrail (§7.4)', () => {
 
   it('flags any price when no tool was called', () => {
     expect(checkPrices('A room is ₦45,000 a night', []).ok).toBe(false);
+  });
+});
+
+describe('toWhatsAppText', () => {
+  it('turns Markdown into WhatsApp formatting', () => {
+    expect(toWhatsAppText('💈 Haircut & styling: **₦8,000**.')).toBe('💈 Haircut & styling: *₦8,000*.');
+    expect(toWhatsAppText('## Our services\n- Haircut\n- Braids\n\n\n\nBook [here](https://p3.ng/glow)')).toBe('*Our services*\n• Haircut\n• Braids\n\nBook here: https://p3.ng/glow');
+    expect(toWhatsAppText('Already *bold* and _italic_')).toBe('Already *bold* and _italic_');
   });
 });

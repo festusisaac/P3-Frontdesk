@@ -51,3 +51,19 @@ export function checkPrices(reply: string, toolResults: unknown[]): { ok: boolea
   const unknown = extractAmounts(reply).filter((a) => !allowed.has(a));
   return { ok: unknown.length === 0, unknown };
 }
+
+/**
+ * Models write Markdown; WhatsApp has its own formatting (*bold*, _italic_, ~strike~), so `**₦8,000**`
+ * would show the stars. Convert what models commonly produce; leave everything else as written.
+ */
+export function toWhatsAppText(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, '*$1*') // **bold** → *bold*
+    .replace(/__(.+?)__/g, '_$1_') // __italic__ → _italic_
+    .replace(/~~(.+?)~~/g, '~$1~') // ~~strike~~ → ~strike~
+    .replace(/^#{1,6}\s+(.+)$/gm, '*$1*') // # Heading → *Heading*
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1: $2') // [text](url) → text: url
+    .replace(/^(\s*)[-*]\s+/gm, '$1• ') // - item → • item
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}

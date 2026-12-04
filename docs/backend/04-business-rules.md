@@ -70,7 +70,7 @@ Code: [agent.service.ts](../../apps/api/src/ai/agent.service.ts), [tools.ts](../
 - **Context:**
   - The system prompt includes the business's name, type, tone, hours and policies, the customer's name and phone, and their upcoming bookings.
   - The last 20 messages are included, with a note about older ones.
-- **Loop:** up to 5 rounds of "model calls tools → tools run → model continues", with a time budget of `AI_TURN_TIMEOUT_MS` (default 25 s). The model is **Google Gemini** (`LLM_MODEL`, default `gemini-3.5-flash-lite`), called through Gemini's OpenAI-compatible endpoint with tool calling. Gemini's thought signatures are sent back with each tool call, as Gemini 3+ requires; reasoning is kept at `AI_REASONING_EFFORT` (default `low`). `AI_PROVIDER=openai` switches back to OpenAI.
+- **Loop:** up to 5 rounds of "model calls tools → tools run → model continues", with a time budget of `AI_TURN_TIMEOUT_MS` (default 25 s). Chat runs on **Groq** (`openai/gpt-oss-120b`) for speed. If Groq fails, is rate-limited or takes longer than 8 seconds, that step is retried on **Google Gemini** (`gemini-3.1-flash-lite`); the next step tries Groq again. Both use the OpenAI-compatible Chat Completions API with tool calling. Gemini's thought signatures are sent back to Gemini as Gemini 3+ requires, and stripped before Groq sees them. While the AI works, the customer sees **typing…** in WhatsApp. Providers and models are set in [Configuration](07-configuration.md#ai).
 - **Tools:** every argument is validated with zod before it runs, and every tool works only within the current business.
 
 | Tool | Does |

@@ -94,7 +94,14 @@ These are the only parts that need P3 Hub's own accounts. Everything else is rea
 7. **Manual connection** (support, or before Embedded Signup is approved): a system-user token with `whatsapp_business_messaging` and `whatsapp_business_management`, through `PUT /api/admin/integrations/whatsapp` or `PUT /api/platform/tenants/:id/integrations/whatsapp`. Billing is attached the same way.
 8. **Templates:** nothing to do by hand. They're submitted automatically on connect; watch their status at `GET …/integrations/whatsapp/templates`.
 
-### Google Gemini (AI)
+### Groq (AI chat)
+
+- Create an API key at console.groq.com/keys and set `GROQ_API_KEY`.
+- **Upgrade to the Developer plan** before real traffic. The free tier allows about 8,000 tokens a minute; one reply uses about 6,500 (the business details and two steps), so most replies would go to the Gemini fallback.
+- In Data Controls, turn off retention of inputs and outputs if you want nothing kept (by default Groq keeps none, except up to 30 days for abuse checks).
+- Groq retires models often; check its deprecations page. The default is `openai/gpt-oss-120b`.
+
+### Google Gemini (AI fallback and voice notes)
 
 - Create an API key in Google AI Studio (aistudio.google.com/apikey) under P3 Hub's Google account and set `GEMINI_API_KEY`.
 - **Turn on billing** for the Google Cloud project behind the key. On the free tier Google may use prompts to improve its products, and that must not happen with customer chats (NDPA). The paid tier also has higher rate limits.

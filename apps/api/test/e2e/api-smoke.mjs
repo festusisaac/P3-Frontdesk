@@ -1,7 +1,9 @@
 // End-to-end API smoke test: salon + hotel flows, public OTP booking, queue, and cross-tenant isolation (§5).
 // Needs the API + worker running (pnpm dev). Run: pnpm --filter @p3/api test:e2e
 // Creates two throwaway tenants and deletes them at the end.
-const API = 'http://localhost:3001/api';
+// E2E_BASE_URL lets tests run against a separate API (e.g. :3002) instead of the live one
+const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3001';
+const API = `${BASE}/api`;
 const run = Date.now().toString(36);
 let fails = 0;
 const ok = (cond, label, extra) => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${label}`, cond ? '' : JSON.stringify(extra)?.slice(0, 400)); if (!cond) fails++; };

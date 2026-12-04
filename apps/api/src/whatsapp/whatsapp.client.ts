@@ -274,12 +274,15 @@ export class WhatsAppClient {
     return { data, mimeType: meta.mime_type };
   }
 
-  /** Blue ticks; failures are ignored. */
-  async markRead(cred: WaCredentials, waMessageId: string) {
+  /**
+   * Blue ticks; with `typing`, also shows "typing…" to the customer until we reply (Meta hides it
+   * after 25 s or when our message arrives). Failures are ignored.
+   */
+  async markRead(cred: WaCredentials, waMessageId: string, typing = false) {
     try {
       await this.call(cred.accessToken, `${cred.phoneNumberId}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: waMessageId }),
+        body: JSON.stringify({ messaging_product: 'whatsapp', status: 'read', message_id: waMessageId, ...(typing ? { typing_indicator: { type: 'text' } } : {}) }),
       });
     } catch (err) {
       this.logger.debug(`markRead failed: ${(err as Error).message}`);

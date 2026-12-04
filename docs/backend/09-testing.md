@@ -62,11 +62,11 @@ The test creates two throwaway businesses and deletes them at the end.
 
 ## E2E: WhatsApp, AI and templates (`test/e2e/whatsapp-ai.mjs`)
 
-The script starts a **mock Gemini and Meta Graph server on port 4599**. Start the API and worker pointed at it:
+The script starts a **mock Groq, Gemini and Meta Graph server on port 4599**. Start the API and worker pointed at it:
 
 ```bash
 # Git Bash
-export GEMINI_BASE_URL=http://localhost:4599/v1beta GEMINI_API_KEY=test-key META_GRAPH_BASE_URL=http://localhost:4599
+export GROQ_BASE_URL=http://localhost:4599/groq/v1 GROQ_API_KEY=test-groq GEMINI_BASE_URL=http://localhost:4599/v1beta GEMINI_API_KEY=test-key META_GRAPH_BASE_URL=http://localhost:4599
 pnpm --filter @p3/api build
 cd apps/api
 npx dotenv -e ../../.env -- node dist/main.js     # terminal 1
@@ -76,7 +76,7 @@ pnpm test:e2e:whatsapp                            # terminal 3
 
 ```powershell
 # PowerShell
-$env:GEMINI_BASE_URL='http://localhost:4599/v1beta'; $env:GEMINI_API_KEY='test-key'; $env:META_GRAPH_BASE_URL='http://localhost:4599'
+$env:GROQ_BASE_URL='http://localhost:4599/groq/v1'; $env:GROQ_API_KEY='test-groq'; $env:GEMINI_BASE_URL='http://localhost:4599/v1beta'; $env:GEMINI_API_KEY='test-key'; $env:META_GRAPH_BASE_URL='http://localhost:4599'
 ```
 
 Checks:
@@ -89,7 +89,7 @@ Checks:
   - manual sync reads Meta's state.
 - **Template delivery:** a customer with no open chat receives the booking confirmation as the **approved template**, with 5 parameters.
 - **Webhook security:** an unsigned webhook is rejected; a signed one is accepted.
-- **AI:** requests go to Gemini's OpenAI-compatible endpoint with a Gemini model and reasoning effort; the thought signature is sent back with the tool call; two LLM rounds with a tool call; the reply with the correct ₦ price is delivered; the system prompt names the business.
+- **AI:** Groq is tried first; its rate limit sends that step to Gemini; the next step goes back to Groq without Gemini-only fields; two LLM rounds with a tool call; the reply with the correct ₦ price is delivered; the system prompt names the business.
 - **Deduplication:** a duplicate webhook is ignored.
 - **Inbox and handoff:**
   - the conversation appears in the inbox;

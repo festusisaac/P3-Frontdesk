@@ -83,3 +83,12 @@ To exercise WhatsApp and the AI locally, use the mock-server e2e test ([Testing]
 | Port 5433 or 6379 in use | Another container is using it: `docker ps`, then stop it |
 | Login returns 429 | Login is limited to 5 per minute per IP. Wait a minute |
 | `Invalid environment configuration` on start | A variable in `.env` is missing or malformed. The message names it ([Configuration](07-configuration.md)) |
+
+## Testing with a real WhatsApp number
+
+Meta must reach the API over public HTTPS. For local testing, run `pnpm tunnel` in its own terminal while the API is running. It:
+- opens a free Cloudflare tunnel to the API (`winget install Cloudflare.cloudflared` first);
+- points the Meta app's WhatsApp webhook at it through Meta's API (uses `META_APP_ID`, `META_APP_SECRET` and `META_VERIFY_TOKEN` from `.env`);
+- watches it, and if Cloudflare drops the tunnel, starts a new one and updates Meta again.
+
+Don't run the e2e suites against the API that the tunnel points at: they use mock AI and Meta servers, and real messages arriving during a run would fail. Start a second API on another port and set `E2E_BASE_URL`.

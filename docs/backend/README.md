@@ -51,6 +51,6 @@ This documents the backend as built: the API, background worker, database, infra
 - **6 background queues** and **5 recurring jobs**.
 - **26 database tables** over 6 migrations.
 - **Tests:**
-  - 33 unit tests
+  - 36 unit tests
   - 4 database tests
   - 4 end-to-end suites (about 140 checks against a running API)
