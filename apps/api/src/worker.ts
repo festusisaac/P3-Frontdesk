@@ -8,6 +8,7 @@ import { REDIS } from './common/redis/redis.module';
 import { WORKER_HEARTBEAT_KEY, WORKER_HEARTBEAT_TTL_S } from './health/health.controller';
 import { RealtimePublisherModule } from './realtime/realtime';
 import { PROCESSORS } from './workers/processors';
+import { DomainModule } from './domain.module';
 
 /** Writes a heartbeat key so /api/health can tell the workers are alive (§13). */
 @Injectable()
@@ -27,7 +28,7 @@ class WorkerHeartbeat implements OnModuleInit, OnApplicationShutdown {
 }
 
 @Module({
-  imports: [CoreModule, RealtimePublisherModule],
+  imports: [CoreModule, RealtimePublisherModule, DomainModule],
   providers: [...PROCESSORS, WorkerHeartbeat],
 })
 class WorkerModule {}

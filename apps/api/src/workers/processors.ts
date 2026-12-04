@@ -1,66 +1,117 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { subDays } from 'date-fns';
 import { Job, Queue } from 'bullmq';
 import { QueueName } from '@p3/shared';
+import { PrismaService } from '../common/prisma/prisma.service';
+import { TenantContext } from '../common/tenant/tenant-context';
+import { HandoffService } from '../conversations/handoff.service';
+import { DeliveryRequest, DeliveryService, UndeliverableError } from '../notifications/delivery.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { QueueService } from '../queue/queue.service';
+import { InboundService } from '../whatsapp/inbound.service';
 
 /**
- * One processor per BullMQ queue (§10.3). These are the wiring only: each `process`
- * method is where the corresponding domain service gets called as the features land.
- * Tenant-scoped work must run inside TenantContext.run({ tenantId }, ...) — the tenant id
- * comes from the job data (or, for inbound WhatsApp, from metadata.phone_number_id).
+ * One processor per BullMQ queue (§10.3). Tenant-scoped work runs inside
+ * TenantContext.run({ tenantId }) — the id comes from the job data, or for inbound
+ * WhatsApp from metadata.phone_number_id.
  */
 
 @Processor(QueueName.whatsappInbound, { concurrency: 10 })
 export class WhatsAppInboundProcessor extends WorkerHost {
-  private readonly logger = new Logger(WhatsAppInboundProcessor.name);
+  constructor(private readonly inbound: InboundService) {
+    super();
+  }
   async process(job: Job) {
-    // §6.3: find tenant → idempotency → statuses → upsert customer/conversation →
-    // normalise → save + push → mode check → handoff check → lock → AI agent → send
-    this.logger.debug({ jobId: job.id }, 'whatsapp-inbound event received (pipeline not implemented yet)');
+    await this.inbound.handleEvent(job.data);
   }
 }
 
 @Processor(QueueName.whatsappOutbound, { concurrency: 10, limiter: { max: 50, duration: 1000 } })
 export class WhatsAppOutboundProcessor extends WorkerHost {
   private readonly logger = new Logger(WhatsAppOutboundProcessor.name);
-  async process(job: Job) {
-    // §6.5: 24h window → free-form / template / Termii SMS fallback
-    this.logger.debug({ jobId: job.id }, 'whatsapp-outbound (not implemented yet)');
+  constructor(private readonly delivery: DeliveryService) {
+    super();
+  }
+  async process(job: Job<{ tenantId: string; req: DeliveryRequest }>) {
+    await TenantContext.run({ tenantId: job.data.tenantId }, async () => {
+      try {
+        await this.delivery.deliver(job.data.req);
+      } catch (err) {
+        // Permanent: nothing can deliver it — complete the job rather than retrying forever
+        if (err instanceof UndeliverableError) {
+          this.logger.warn(`undeliverable: ${err.message}`);
+          return;
+        }
+        throw err; // transient → BullMQ retries with exponential back-off
+      }
+    });
   }
 }
 
 @Processor(QueueName.stt, { concurrency: 4 })
 export class SttProcessor extends WorkerHost {
-  private readonly logger = new Logger(SttProcessor.name);
-  async process(job: Job) {
-    // §6.4: media lookup → download OGG → Whisper → save transcript
-    this.logger.debug({ jobId: job.id }, 'stt (not implemented yet)');
+  constructor(private readonly inbound: InboundService) {
+    super();
+  }
+  async process(job: Job<{ tenantId: string; messageId: string }>) {
+    await TenantContext.run({ tenantId: job.data.tenantId }, () => this.inbound.transcribe(job.data.messageId));
   }
 }
 
+/** Every minute: due reminders (with quiet hours) and stale HUMAN chats back to AI. */
 @Processor(QueueName.reminders)
 export class RemindersProcessor extends WorkerHost {
-  async process(_job: Job) {
-    // §10.2: pick due notifications (status=pending, scheduled_for <= now), honour quiet hours 21:00–07:00
+  constructor(
+    private readonly notifications: NotificationsService,
+    private readonly handoff: HandoffService,
+  ) {
+    super();
+  }
+  async process() {
+    const sent = await this.notifications.processDue();
+    const released = await this.handoff.autoRelease();
+    return { ...sent, released };
   }
 }
 
 @Processor(QueueName.queueAlerts, { concurrency: 5 })
 export class QueueAlertsProcessor extends WorkerHost {
-  private readonly logger = new Logger(QueueAlertsProcessor.name);
-  async process(job: Job) {
-    // §9.3: almost-your-turn / called alerts; sms_alert_sent prevents duplicates
-    this.logger.debug({ jobId: job.id }, 'queue-alerts (not implemented yet)');
+  constructor(private readonly queue: QueueService) {
+    super();
+  }
+  async process(job: Job<{ tenantId: string; ticketId?: string }>) {
+    await TenantContext.run({ tenantId: job.data.tenantId }, async () => {
+      if (job.name === 'no-show-check' && job.data.ticketId) await this.queue.expireCalled(job.data.ticketId);
+      else await this.queue.recomputeAlerts();
+    });
   }
 }
 
+/** Daily housekeeping and retention (§10.3, §13). */
 @Processor(QueueName.maintenance)
 export class MaintenanceProcessor extends WorkerHost {
   private readonly logger = new Logger(MaintenanceProcessor.name);
-  async process(job: Job) {
-    // §10.3 daily: delete voice notes older than 30 days, auto-release stale HUMAN chats, etc.
-    // (Ticket numbers reset naturally: they are unique per [tenant, queue_date].)
-    this.logger.log({ job: job.name }, 'maintenance tick');
+  constructor(private readonly prisma: PrismaService) {
+    super();
+  }
+  async process() {
+    const now = new Date();
+    const db = this.prisma.system;
+    const [voice, chats, events, tokens, notes, invites] = await Promise.all([
+      // Voice notes: we keep only Meta's media id + the transcript; drop the reference after 30 days
+      db.message.updateMany({ where: { type: 'audio', mediaRef: { not: null }, createdAt: { lt: subDays(now, 30) } }, data: { mediaRef: null } }),
+      // Chat history: 12 months
+      db.message.deleteMany({ where: { createdAt: { lt: subDays(now, 365) } } }),
+      db.processedEvent.deleteMany({ where: { processedAt: { lt: subDays(now, 30) } } }),
+      db.refreshToken.deleteMany({ where: { OR: [{ expiresAt: { lt: now } }, { revokedAt: { lt: subDays(now, 7) } }] } }),
+      db.notification.deleteMany({ where: { status: { in: ['sent', 'cancelled', 'failed'] }, createdAt: { lt: subDays(now, 90) } } }),
+      db.invite.deleteMany({ where: { acceptedAt: null, expiresAt: { lt: subDays(now, 30) } } }),
+    ]);
+    // Ticket numbers need no reset: they are unique per [tenant, queue_date].
+    const summary = { voiceRefsCleared: voice.count, oldMessages: chats.count, events: events.count, tokens: tokens.count, notifications: notes.count, invites: invites.count };
+    this.logger.log(summary, 'maintenance done');
+    return summary;
   }
 }
 
@@ -74,12 +125,7 @@ export class JobSchedulers implements OnApplicationBootstrap {
 
   async onApplicationBootstrap() {
     await this.reminders.upsertJobScheduler('reminders-every-minute', { every: 60_000 }, { name: 'tick' });
-    // 03:00 Africa/Lagos daily
-    await this.maintenance.upsertJobScheduler(
-      'maintenance-daily',
-      { pattern: '0 3 * * *', tz: 'Africa/Lagos' },
-      { name: 'daily' },
-    );
+    await this.maintenance.upsertJobScheduler('maintenance-daily', { pattern: '0 3 * * *', tz: 'Africa/Lagos' }, { name: 'daily' });
   }
 }
 

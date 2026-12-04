@@ -1,5 +1,5 @@
 import { Emitter } from '@socket.io/redis-emitter';
-import { Inject, Injectable, Logger, Module, OnModuleDestroy } from '@nestjs/common';
+import { Global, Inject, Injectable, Logger, Module, OnModuleDestroy } from '@nestjs/common';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { OnGatewayConnection, WebSocketGateway } from '@nestjs/websockets';
@@ -94,9 +94,11 @@ export class RealtimePublisher implements OnModuleDestroy {
 }
 
 /** Publisher only — used by the worker. */
+@Global()
 @Module({ providers: [RealtimePublisher], exports: [RealtimePublisher] })
 export class RealtimePublisherModule {}
 
 /** Gateway + publisher — used by the API. */
+@Global()
 @Module({ providers: [RealtimeGateway, RealtimePublisher], exports: [RealtimePublisher] })
 export class RealtimeModule {}

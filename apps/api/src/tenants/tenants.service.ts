@@ -169,7 +169,7 @@ export class TenantsService {
       if (member.role === 'owner' && input.role !== 'owner') await this.assertNotLastOwner();
     }
     // Staff may toggle their own on-duty flag; changing others needs manager+
-    if (input.onDuty !== undefined && !self && ctx.role === 'staff') throw new AppError(403, 'FORBIDDEN');
+    if (input.onDuty !== undefined && !self && ctx.role === 'staff') throw new AppError(403, 'FORBIDDEN', 'Only managers can change another person’s duty status');
     const updated = await this.prisma.db.membership.update({ where: { id }, data: input });
     await this.audit.log('team.update', 'membership', id, input);
     return updated;

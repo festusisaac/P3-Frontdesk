@@ -11,11 +11,9 @@ import { HealthModule } from './health/health.controller';
 import { QueuesBoardModule } from './queues/bull-board.module';
 import { RealtimeModule } from './realtime/realtime';
 import { WhatsAppWebhookModule } from './whatsapp/whatsapp-webhook.controller';
+import { API_CONTROLLERS, DomainModule } from './domain.module';
 
-/**
- * HTTP API process. Domain modules from §3 (auth, tenants, catalog, knowledge, customers,
- * conversations, ai, bookings, queue, notifications) are added to `imports` as they are built.
- */
+/** HTTP API process: every route from §12. Background work runs in the worker (worker.ts). */
 @Module({
   imports: [
     CoreModule,
@@ -30,8 +28,10 @@ import { WhatsAppWebhookModule } from './whatsapp/whatsapp-webhook.controller';
     HealthModule,
     WhatsAppWebhookModule,
     RealtimeModule,
+    DomainModule,
     QueuesBoardModule,
   ],
+  controllers: API_CONTROLLERS,
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },

@@ -122,7 +122,7 @@ export class CatalogService {
       throw new AppError(400, 'VALIDATION_FAILED', 'Room categories need totalUnits (how many rooms exist)');
     }
     const { serviceIds, ...data } = input;
-    const r = await this.prisma.db.resource.create({ data: data as Prisma.ResourceUncheckedCreateInput });
+    const r = await this.prisma.db.resource.create({ data: data as unknown as Prisma.ResourceUncheckedCreateInput });
     if (serviceIds) await this.setServices(r.id, serviceIds);
     await this.audit.log('catalog.resource.create', 'resource', r.id, input);
     return this.getResource(r.id);
