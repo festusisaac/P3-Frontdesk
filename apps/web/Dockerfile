@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Next.js app (dashboard + public portal), standalone output. Build from the repo root:
 #   docker build -f apps/web/Dockerfile --build-arg NEXT_PUBLIC_API_URL=https://api.example.com -t p3-web .
-FROM node:22-bookworm-slim AS base
+FROM node:26-bookworm-slim AS base
 RUN npm install -g pnpm@9.15.0
 ENV PNPM_HOME=/pnpm CI=true NEXT_TELEMETRY_DISABLED=1
 WORKDIR /repo
@@ -22,7 +22,7 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_AP
 ENV NEXT_OUTPUT=standalone
 RUN pnpm --filter @p3/shared build && pnpm --filter @p3/web build
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:26-bookworm-slim AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 WORKDIR /app
 COPY --from=build --chown=node:node /repo/apps/web/.next/standalone ./
