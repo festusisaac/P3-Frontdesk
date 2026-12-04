@@ -17,7 +17,9 @@
     "prisma:seed": "dotenv -e ../../.env -- ts-node prisma/seed.ts",
     "postinstall": "prisma generate",
     "test:db": "dotenv -e ../../.env -- jest --config jest.db.config.js --runInBand",
-    "predev": "nest build"
+    "predev": "nest build",
+    "test:e2e": "node test/e2e/api-smoke.mjs",
+    "test:e2e:whatsapp": "node test/e2e/whatsapp-ai.mjs"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

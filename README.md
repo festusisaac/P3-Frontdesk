@@ -7,6 +7,8 @@ The spec is [docs/P3 FrontDesk & LineSkip — Technical Documentation.md](docs/P
 
 Needs Node 22+, pnpm 9 (`npm i -g pnpm@9.15.0`) and Docker.
 
+Run each line on its own (works in PowerShell, Git Bash, macOS and Linux). Windows PowerShell 5.1 has no `&&`: chain with `;` instead, e.g. `pnpm infra:up; pnpm dev`.
+
 ```bash
 pnpm install
 node infra/scripts/init-env.mjs     # creates .env with generated secrets
@@ -24,7 +26,9 @@ pnpm dev                            # API :3001 + worker + web :3000
 | http://localhost:3001/api/docs | OpenAPI (non-production only) |
 | http://localhost:3001/api/ops/queues | Bull Board (basic auth: `BULL_BOARD_USER` / `BULL_BOARD_PASSWORD`) |
 
-Seed logins (password `DemoPassword123!`): `owner@glow-salon.test`, `owner@palm-suites.test`. The login endpoint is part of the Phase 0 auth work and doesn't exist yet.
+Seed logins (password `DemoPassword123!`): `owner@glow-salon.test`, `owner@palm-suites.test`.
+
+Without Meta, OpenAI or Termii keys the backend still runs. SMS is logged instead of sent, the OTP endpoint returns `devCode` outside production, and the AI agent falls back to a polite "a staff member will reply" message and escalates.
 
 Dev Postgres is on **5433**, so it doesn't clash with a local Postgres on 5432.
 
@@ -34,11 +38,24 @@ Dev Postgres is on **5433**, so it doesn't clash with a local Postgres on 5432.
 apps/api        NestJS API + BullMQ worker (one image, two entrypoints: dist/main.js, dist/worker.js)
   prisma/       schema.prisma (full §4 data model), migrations, dev seed
   src/common/   tenant context, tenant-scoped Prisma, Redis, AES-256-GCM, auth guards, error filter
-  src/whatsapp/ Meta webhook: verify, HMAC check on raw body, enqueue (§6.1–6.2)
+  src/auth/     register, login, refresh rotation with reuse detection, switch-tenant, invites (§5)
+  src/tenants/  business profile + settings, WhatsApp connection, team (§12)
+  src/catalog/  services, staff/chairs/room types, working hours, blackouts, rate plans
+  src/bookings/ availability engine (slots + room nights), create/cancel/reschedule/status (§8)
+  src/customers/ customer list/search, CSV export, NDPA export + erase (§13)
+  src/whatsapp/ Meta webhook (§6.1–6.2), Graph client, inbound pipeline: idempotency, STOP/START, voice notes, echoes (§6)
+  src/ai/       agent loop, 13 tools, price guardrail, LLM + Whisper clients (§7)
+  src/conversations/ inbox, staff replies, takeover/release, handoff keywords + auto-release (§6.4)
+  src/notifications/ WhatsApp → template → SMS delivery, reminders, quiet hours, owner alerts (§9)
+  src/queue/    LineSkip: join, wait estimates, call next, no-show expiry, "almost your turn" alerts (§10)
+  src/knowledge/ KB articles + ranking used by the AI, "test a question" preview
+  src/public/   public portal API: OTP, booking with manage links, queue tickets (§11)
+  src/reports/  dashboard summary + P3 Hub platform endpoints (/api/platform)
   src/realtime/ Socket.IO /rt gateway with Redis adapter + publisher usable from the worker
   src/queues/   all six BullMQ queues with §10.3 retry policies, Bull Board
-  src/workers/  one processor per queue (wiring only), repeatable reminder + maintenance jobs
+  src/workers/  one processor per queue, repeatable reminder + maintenance jobs
   test/         DB integration suite (tenant isolation, last-room race, salon overlap)
+  test/e2e/     HTTP end-to-end scripts against a running API
 apps/web        Next.js 15: dashboard (/dashboard/*) + public portal (/b/[tenantSlug]/*)
 packages/shared enums, role→permission matrix, error codes, queue/room names, money helpers, zod schemas
 packages/config shared tsconfig + ESLint
@@ -51,6 +68,8 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 | --- | --- |
 | `pnpm dev` / `build` / `lint` / `typecheck` / `test` | Turborepo across all packages |
 | `pnpm --filter @p3/api test:db` | DB integration suite (needs `pnpm infra:up`) |
+| `pnpm --filter @p3/api test:e2e` | End-to-end over HTTP (needs `pnpm dev`): salon + hotel booking, OTP, queue, cross-tenant isolation |
+| `pnpm --filter @p3/api test:e2e:whatsapp` | Signed webhook → AI → WhatsApp reply, handoff, staff reply, using mock OpenAI/Graph on :4599 (start the API with `OPENAI_BASE_URL=http://localhost:4599/v1`, `META_GRAPH_BASE_URL=http://localhost:4599`, `OPENAI_API_KEY=sk-test`) |
 | `pnpm db:migrate` | `prisma migrate dev` with the root `.env` |
 | `pnpm db:studio` | Prisma Studio |
 
@@ -71,7 +90,14 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 
 **Infrastructure:** the production compose file (Postgres and Redis on an internal-only network), Nginx (TLS, WebSocket upgrade, 10 MB bodies, rate limit on `/api/public`), Let's Encrypt with auto-renewal, VPS hardening, deploy with health check and rollback, encrypted off-site backups with 14 daily and 8 weekly copies, a restore drill script, and CI with a schema-drift check.
 
-**Not built yet:** the feature modules (auth endpoints, catalog, bookings, AI agent, notifications, queue logic, the real dashboard screens). They follow the §15 roadmap. The worker processors and dashboard pages are wired up and marked with the spec section they implement.
+**Backend (§5–§13, roadmap phases 0–4): complete.** Every route in §12 is implemented, plus the realtime events and all six background queues. Highlights:
+- **Bookings:** slot engine (hours, buffers, blackouts, lead time, staff choice) and hotel room-night engine with rate plans. Double-booking and overbooking are blocked by the database, not just the code. Cancel and reschedule follow the tenant policy; no-show can only be marked after the start time.
+- **WhatsApp + AI:** every inbound message is deduplicated, the 24-hour window is respected, voice notes are transcribed, and the agent books, cancels, reschedules, joins the queue and answers from the knowledge base through tools. Replies that quote a price not in the catalog are replaced with a safe reply. Staff can take over at any time, and the conversation returns to the AI after inactivity.
+- **Notifications:** booking confirmations, 24 h / 2 h reminders (hotels: the day before), cancellations, queue alerts and owner alerts. Each goes out as WhatsApp text inside the window, an approved template outside it, then SMS, with retries and quiet hours.
+- **Public portal API:** phone OTP, booking with a signed manage link, and queue tickets with live status.
+- **Security (§13):** hashed rotating refresh tokens, per-route rate limits, the WhatsApp token encrypted at rest, audit log, CSV formula-injection protection, and NDPA export/erase.
+
+**Not built yet:** the dashboard and portal screens beyond the scaffold (the API they need is in place), the P3 Hub admin UI (its API is at `/api/platform`), and real accounts: a Meta app with an approved number and the five message templates from §9, an OpenAI key, and a Termii key and sender ID.
 
 ## Deploying (§14)
 
@@ -93,6 +119,8 @@ Uptime monitoring (UptimeRobot or Better Stack on `https://API_DOMAIN/api/health
 | `postgres:16` | `pgvector/pgvector:pg16` | Same Postgres 16, with pgvector available for the optional KB embeddings |
 | `room_nights` CHECK `units_booked <= total_units` | Trigger | A CHECK constraint can't reference `resources` |
 | Webhook `jobId` = first message/status id | `msg_<id>` / `status_<id>_<status>` | Statuses reuse the message ID (sent → delivered → read), and BullMQ forbids `:` |
+| KB search with embeddings (optional) | Keyword ranking | Good enough for small KBs, with no extra API calls. pgvector is ready if needed |
+| Booking → customer/resource FKs | `ON DELETE NO ACTION` | A single customer or resource with bookings can't be deleted, but deleting a whole tenant still cascades |
 | Ticket numbers "reset daily" via maintenance job | Unique on `[tenant, queue_date, ticket_no]` | They reset naturally, so no job is needed |
 
 ## Version pins
