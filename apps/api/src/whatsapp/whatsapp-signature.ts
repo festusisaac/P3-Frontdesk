@@ -11,6 +11,12 @@ export function firstEventId(body: any): string | undefined {
   if (msg?.id) return `msg_${msg.id}`;
   const st = value?.statuses?.[0];
   if (st?.id) return `status_${st.id}_${st.status}`;
+  const field = body?.entry?.[0]?.changes?.[0]?.field;
+  if (field === 'account_update' && value?.event) return `acct_${body.entry[0].id ?? 'x'}_${value.event}_${body.entry[0].time ?? Date.now()}`;
+  // The same template can be APPROVED again after a resubmission, so entry.time is part of the key
+  if (value?.message_template_id !== undefined) {
+    return `tpl_${value.message_template_id}_${value.event ?? value.new_category ?? 'update'}_${body.entry[0].time ?? Date.now()}`;
+  }
   return undefined;
 }
 

@@ -3,6 +3,8 @@
 Multi-tenant AI front desk on WhatsApp, with bookings and walk-in queues, for hotels, salons, clinics and service SMEs.
 The spec is [docs/P3 FrontDesk & LineSkip — Technical Documentation.md](docs/P3%20FrontDesk%20&%20LineSkip%20—%20Technical%20Documentation.md); section numbers (§) below refer to it.
 
+**Full backend documentation: [docs/backend/](docs/backend/README.md)** (setup, architecture, API reference, business rules, platform admin, data model, configuration, operations, testing).
+
 ## Quick start (local)
 
 Needs Node 22+, pnpm 9 (`npm i -g pnpm@9.15.0`) and Docker.
@@ -73,6 +75,7 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 | `pnpm --filter @p3/api test:e2e` | End-to-end over HTTP (needs `pnpm dev`): salon + hotel booking, OTP, queue, cross-tenant isolation |
 | `pnpm --filter @p3/api test:e2e:platform` | P3 Hub admin end to end (needs `pnpm dev` + `pnpm db:seed`): onboarding, plans and seat caps, support session, suspension, disabling users, admins, audit |
 | `pnpm --filter @p3/api platform:admin -- <email> [name]` | Make someone a P3 Hub platform admin; a new account takes its password from `PLATFORM_ADMIN_PASSWORD` |
+| `pnpm --filter @p3/api test:e2e:onboarding` | Embedded Signup (cloud and coexistence), P3 Hub credit line attach and verify, `PARTNER_REMOVED`, payment refusal, platform billing view (mock Meta on :4599; variables in [docs/backend/09-testing.md](docs/backend/09-testing.md)) |
 | `pnpm --filter @p3/api test:e2e:whatsapp` | Signed webhook → AI → WhatsApp reply, handoff, staff reply, using mock OpenAI/Graph on :4599 (start the API with `OPENAI_BASE_URL=http://localhost:4599/v1`, `META_GRAPH_BASE_URL=http://localhost:4599`, `OPENAI_API_KEY=sk-test`) |
 | `pnpm db:migrate` | `prisma migrate dev` with the root `.env` |
 | `pnpm db:studio` | Prisma Studio |
@@ -98,7 +101,9 @@ infra/          docker-compose.yml (prod), docker-compose.dev.yml, nginx/, scrip
 - **Bookings:** slot engine (hours, buffers, blackouts, lead time, staff choice) and hotel room-night engine with rate plans. Double-booking and overbooking are blocked by the database, not just the code. Cancel and reschedule follow the tenant policy; no-show can only be marked after the start time.
 - **WhatsApp + AI:** every inbound message is deduplicated, the 24-hour window is respected, voice notes are transcribed, and the agent books, cancels, reschedules, joins the queue and answers from the knowledge base through tools. Replies that quote a price not in the catalog are replaced with a safe reply. Staff can take over at any time, and the conversation returns to the AI after inactivity.
 - **Notifications:** booking confirmations, 24 h / 2 h reminders (hotels: the day before), cancellations, queue alerts and owner alerts. Each goes out as WhatsApp text inside the window, an approved template outside it, then SMS, with retries and quiet hours.
+- **WhatsApp templates (§6.5), automatic:** connecting WhatsApp submits the five reminder templates (`TEMPLATE_DEFS` in `src/notifications/templates.ts`) to the business's WhatsApp Business Account. Meta's decision arrives by webhook, and an hourly sync covers any missed webhooks. A template is used only while it is approved and still Utility; otherwise reminders go by SMS. Rejected or paused templates can be edited and resubmitted from `POST /api/admin/integrations/whatsapp/templates/submit {"resubmit": true}`, or by P3 Hub under `/api/platform/tenants/:id/integrations/whatsapp/templates`. **In the Meta app's webhook settings, subscribe to `message_template_status_update` and `template_category_update` as well as `messages`.**
 - **Public portal API:** phone OTP, booking with a signed manage link, and queue tickets with live status.
+- **Connect WhatsApp, P3 Hub pays (§16):** each business connects **its own number** through Meta's Embedded Signup, including coexistence with the WhatsApp Business app. No tokens to paste, and **businesses never add a card**: P3 Hub's Solution Partner credit line is attached to every business's account (`META_BILLING_MODE`), verified, and rechecked hourly. Payment refusals (Meta 131042) alert P3 Hub, and reminders fall back to SMS. AI and SMS already run on P3 Hub's own OpenAI and Termii keys. Routes: `GET /api/admin/integrations/whatsapp/signup-config`, `POST /api/admin/integrations/whatsapp/embedded-signup`, `GET /api/platform/billing`. Setup: [docs/backend/08-operations.md](docs/backend/08-operations.md#meta-whatsapp-cloud-api).
 - **Security (§13):** hashed rotating refresh tokens, per-route rate limits, the WhatsApp token encrypted at rest, audit log, CSV formula-injection protection, and NDPA export/erase.
 
 **P3 Hub platform admin (§5 super-admin, §16): API complete** at `/api/platform`, for platform admins only. Every change is written to `audit_logs`.

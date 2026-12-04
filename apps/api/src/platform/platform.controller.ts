@@ -14,6 +14,7 @@ import {
   platformTenantsQuery,
   platformTenantUpdateSchema,
   platformUsersQuery,
+  templateSubmitSchema,
   updatePlanSchema,
   usageHistoryQuery,
   usageQuery,
@@ -48,6 +49,12 @@ export class PlatformOverviewController {
   @Get('usage')
   usage(@Query(new ZodPipe(usageQuery)) q: z.infer<typeof usageQuery>) {
     return this.platform.usageAll(q.month);
+  }
+
+  /** §16: who pays Meta for each business, and any problems */
+  @Get('billing')
+  billing() {
+    return this.platform.billingOverview();
   }
 
   @Get('audit-logs')
@@ -111,6 +118,29 @@ export class PlatformTenantsController {
   @Put(':id/integrations/whatsapp')
   connectWhatsApp(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(whatsappIntegrationSchema)) body: z.infer<typeof whatsappIntegrationSchema>) {
     return this.platform.connectWhatsApp(id, body);
+  }
+
+  @Get(':id/integrations/whatsapp/templates')
+  templates(@Param('id', ParseUUIDPipe) id: string) {
+    return this.platform.whatsappTemplates(id, 'list');
+  }
+
+  @Post(':id/integrations/whatsapp/templates/sync')
+  @HttpCode(200)
+  syncTemplates(@Param('id', ParseUUIDPipe) id: string) {
+    return this.platform.whatsappTemplates(id, 'sync');
+  }
+
+  @Post(':id/integrations/whatsapp/templates/submit')
+  @HttpCode(200)
+  submitTemplates(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(templateSubmitSchema)) body: z.infer<typeof templateSubmitSchema>) {
+    return this.platform.whatsappTemplates(id, 'submit', body.resubmit);
+  }
+
+  @Post(':id/integrations/whatsapp/billing')
+  @HttpCode(200)
+  retryBilling(@Param('id', ParseUUIDPipe) id: string) {
+    return this.platform.retryBilling(id);
   }
 
   @Delete(':id/integrations/whatsapp')

@@ -34,9 +34,27 @@ export const envSchema = z.object({
 
   META_APP_SECRET: z.string().default(''),
   META_VERIFY_TOKEN: z.string().min(8),
-  META_GRAPH_VERSION: z.string().default('v21.0'),
+  META_GRAPH_VERSION: z.string().default('v27.0'),
   /** Override only for tests / mocks */
   META_GRAPH_BASE_URL: z.string().url().default('https://graph.facebook.com'),
+  /** Embedded Signup (§16): Meta app id + the Embedded Signup configuration id from the App Dashboard */
+  META_APP_ID: z.string().default(''),
+  META_ES_CONFIG_ID: z.string().default(''),
+  /** Multi-Partner Solution id, when P3 Hub onboards through a Solution Partner's joint solution */
+  META_SOLUTION_ID: z.string().default(''),
+  /**
+   * Who pays Meta for each business's messages (§16 "P3 Hub pays"):
+   *  - solution_partner: P3 Hub is a Solution Partner; we attach P3's credit line to every new WABA
+   *  - partner_solution: a BSP shares its credit line through the Multi-Partner Solution; we verify it
+   *  - none: businesses add their own payment method (not recommended)
+   */
+  META_BILLING_MODE: z.enum(['solution_partner', 'partner_solution', 'none']).default('none'),
+  /** P3 Hub system-user token (business_management, Admin or Financial Editor) — credit line calls */
+  META_SYSTEM_USER_TOKEN: z.string().default(''),
+  /** P3 Hub's extended credit line id (GET /<business_id>/extendedcredits) */
+  META_CREDIT_LINE_ID: z.string().default(''),
+  /** Credit line currency: Meta accepts AUD, EUR, GBP, IDR, INR, USD (no NGN) */
+  META_CREDIT_CURRENCY: z.enum(['USD', 'EUR', 'GBP', 'AUD', 'IDR', 'INR']).default('USD'),
   /** Whole AI turn budget (§7.3) */
   AI_TURN_TIMEOUT_MS: z.coerce.number().int().positive().default(25_000),
 
@@ -70,7 +88,10 @@ export function validateEnv(raw: Record<string, unknown>): Env {
     throw new Error(`Invalid environment configuration:\n${issues}`);
   }
   if (parsed.data.NODE_ENV === 'production') {
-    const missing = (['META_APP_SECRET', 'BULL_BOARD_PASSWORD'] as const).filter((k) => !parsed.data[k]);
+    const missing: string[] = (['META_APP_SECRET', 'BULL_BOARD_PASSWORD'] as const).filter((k) => !parsed.data[k]);
+    if (parsed.data.META_BILLING_MODE === 'solution_partner') {
+      missing.push(...(['META_SYSTEM_USER_TOKEN', 'META_CREDIT_LINE_ID'] as const).filter((k) => !parsed.data[k]));
+    }
     if (missing.length) throw new Error(`Missing required production env vars: ${missing.join(', ')}`);
   }
   return parsed.data;

@@ -9,6 +9,7 @@ import { TenantContext } from '../tenant/tenant-context';
 export const TENANT_MODELS = new Set<Prisma.ModelName>([
   'TenantSettings',
   'TenantIntegrations',
+  'WaTemplate',
   'Membership',
   'Invite',
   'Resource',

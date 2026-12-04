@@ -11,6 +11,9 @@ const env = Object.fromEntries(fs.readFileSync(envFile, 'utf8').split(/\r?\n/).f
 const API = 'http://localhost:3001/api';
 const run = Date.now().toString(36);
 const PHONE_ID = '1' + Date.now().toString().slice(-12);
+const WABA_ID = '9' + Date.now().toString().slice(-11);
+/** Templates the mock Meta account holds: name → { id, status, category } */
+const metaTemplates = new Map(); const templateEdits = [];
 const sent = []; const llmCalls = [];
 let fails = 0;
 const ok = (c, label, extra) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${label}`, c ? '' : JSON.stringify(extra)?.slice(0, 600)); if (!c) fails++; };
@@ -29,6 +32,16 @@ const mock = http.createServer(async (req, res) => {
     return reply({ choices: [{ message: { role: 'assistant', content: 'A haircut costs ₦5,000 and takes 30 minutes. Would you like to book?' } }] });
   }
   if (req.method === 'GET' && req.url.includes(PHONE_ID)) return reply({ display_phone_number: '234 801 999 0000', verified_name: 'Smoke' });
+  if (req.url.includes(`/${WABA_ID}/message_templates`)) {
+    if (req.method === 'POST') {
+      if (metaTemplates.has(json.name)) { res.writeHead(400); return res.end(JSON.stringify({ error: { message: 'Content in this language already exists', code: 100 } })); }
+      const t = { id: String(7000 + metaTemplates.size), name: json.name, language: json.language, status: 'PENDING', category: json.category, body: json.components?.[0]?.text, example: json.components?.[0]?.example };
+      metaTemplates.set(json.name, t);
+      return reply({ id: t.id, status: t.status, category: t.category });
+    }
+    return reply({ data: [...metaTemplates.values()].map(({ id, name, language, status, category }) => ({ id, name, language, status, category })) });
+  }
+  if (req.method === 'POST' && /\/v[\d.]+\/7\d{3}$/.test(req.url)) { templateEdits.push(req.url); return reply({ success: true }); }
   if (req.method === 'POST' && req.url.endsWith('/messages')) { sent.push(json); return reply({ messages: [{ id: 'wamid.out' + sent.length }] }); }
   res.writeHead(404); res.end('{}');
 });
@@ -48,13 +61,67 @@ r = await call('POST', '/admin/services', { token: T, body: { name: 'Haircut', p
 const serviceId = r.json.id;
 r = await call('POST', '/admin/resources', { token: T, body: { type: 'staff', name: 'Ada', serviceIds: [serviceId] } });
 await call('PUT', `/admin/resources/${r.json.id}/hours`, { token: T, body: { rules: [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({ weekday, startTime: '09:00', endTime: '17:00' })) } });
-r = await call('PUT', '/admin/integrations/whatsapp', { token: T, body: { phoneNumberId: PHONE_ID, wabaId: '9988776655', accessToken: 'EAAG-test-token-xxxxxxxxxxxxxxxx' } });
+r = await call('PUT', '/admin/integrations/whatsapp', { token: T, body: { phoneNumberId: PHONE_ID, wabaId: WABA_ID, accessToken: 'EAAG-test-token-xxxxxxxxxxxxxxxx' } });
 ok(r.status === 200 && r.json.whatsappConnected && r.json.waDisplayPhone === '+2348019990000', 'connect WhatsApp (verified against mock Graph)', r);
+
+// ── §6.5 reminder templates are submitted to Meta automatically on connect ──
+ok(r.json.templates?.submitted?.length === 5 && metaTemplates.size === 5, 'five templates submitted on connect', r.json.templates);
+const sample = metaTemplates.get('booking_reminder');
+ok(sample?.category === 'UTILITY' && sample.body.includes('{{5}}') && sample.example?.body_text?.[0]?.length === 5, 'template has body, category and examples', sample);
+r = await call('GET', '/admin/integrations/whatsapp/templates', { token: T });
+ok(r.status === 200 && r.json.templates.every((t) => t.status === 'PENDING') && r.json.ready === false, 'templates pending review', r.json);
+r = await call('POST', '/admin/integrations/whatsapp/templates/submit', { token: T, body: {} });
+ok(r.status === 200 && r.json.submitted.length === 0 && metaTemplates.size === 5, 'submitting again creates no duplicates', r.json);
+
+async function signedPost(payload) {
+  const raw = JSON.stringify(payload);
+  const sig = 'sha256=' + crypto.createHmac('sha256', env.META_APP_SECRET).update(raw).digest('hex');
+  return fetch('http://localhost:3001/webhooks/whatsapp', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
+}
+const templateEvent = (t, event, reason = 'NONE') => signedPost({ object: 'whatsapp_business_account', entry: [{ id: WABA_ID, time: Date.now(), changes: [{ field: 'message_template_status_update', value: {
+  event, message_template_id: Number(t.id), message_template_name: t.name, message_template_language: t.language, reason } }] }] });
+const templatesNow = async () => (await call('GET', '/admin/integrations/whatsapp/templates', { token: T })).json;
+
+for (const t of metaTemplates.values()) { t.status = 'APPROVED'; await templateEvent(t, 'APPROVED'); }
+const approved = await waitFor(async () => { const j = await templatesNow(); return j.ready ? j : null; });
+ok(!!approved && approved.approved === 5 && approved.templatesEnabled === true, 'Meta approval webhooks → templates ready', await templatesNow());
+
+const cancelled = metaTemplates.get('booking_cancelled');
+cancelled.status = 'REJECTED';
+await templateEvent(cancelled, 'REJECTED', 'INVALID_FORMAT');
+const rejected = await waitFor(async () => { const j = await templatesNow(); const row = j.templates.find((x) => x.name === 'booking_cancelled'); return row?.status === 'REJECTED' ? row : null; });
+ok(!!rejected && rejected.usable === false && rejected.rejectedReason === 'INVALID_FORMAT', 'rejection recorded with reason', rejected);
+r = await call('POST', '/admin/integrations/whatsapp/templates/submit', { token: T, body: { resubmit: true } });
+ok(r.status === 200 && templateEdits.some((u) => u.endsWith('/' + cancelled.id)) && r.json.templates.find((x) => x.name === 'booking_cancelled')?.status === 'PENDING', 'rejected template edited and resubmitted', { edits: templateEdits, r: r.json });
+cancelled.status = 'APPROVED';
+await templateEvent(cancelled, 'APPROVED');
+
+// Meta reclassifies a template as marketing → stop using it (costs more, §16)
+const queueCalled = metaTemplates.get('queue_called');
+await signedPost({ object: 'whatsapp_business_account', entry: [{ id: WABA_ID, time: Date.now(), changes: [{ field: 'template_category_update', value: {
+  message_template_id: Number(queueCalled.id), message_template_name: 'queue_called', message_template_language: 'en', previous_category: 'UTILITY', new_category: 'MARKETING' } }] }] });
+const marketing = await waitFor(async () => { const j = await templatesNow(); const row = j.templates.find((x) => x.name === 'queue_called'); return row?.category === 'MARKETING' ? row : null; });
+ok(!!marketing && marketing.usable === false, 'template reclassified as marketing is not used', marketing);
+
+// The sync endpoint reads Meta's current state
+queueCalled.category = 'UTILITY';
+r = await call('POST', '/admin/integrations/whatsapp/templates/sync', { token: T });
+ok(r.status === 200 && r.json.templates.find((x) => x.name === 'queue_called')?.usable === true, 'manual sync picks up Meta state', r.json);
+
+// A customer who never messaged (window closed) gets the booking confirmation as an approved template
+const fresh = '2348035550000';
+const tomorrow = new Date(Date.now() + 86400e3).toISOString().slice(0, 10);
+const slots = (await call('GET', `/admin/availability?serviceId=${serviceId}&date=${tomorrow}`, { token: T })).json;
+const slotList = slots.slots ?? slots;
+r = await call('POST', '/admin/bookings', { token: T, body: { customer: { phone: '+' + fresh, name: 'Femi' }, target: { kind: 'slot', serviceId, startsAt: slotList.at(-1).startsAt ?? slotList.at(-1).start } } });
+ok(r.status === 201, 'booking for a customer with no open chat', r);
+const viaTemplate = await waitFor(() => sent.find((m) => m.type === 'template' && m.to === fresh), 90000);
+ok(viaTemplate?.template?.name === 'booking_confirmed' && viaTemplate.template.components?.[0]?.parameters?.length === 5, 'confirmation sent as the approved template', { sent: sent.filter((m) => m.to === fresh) });
 
 const customer = '2348031234567';
 let seq = 0;
 async function inbound(text) {
-  const payload = { object: 'whatsapp_business_account', entry: [{ id: '9988776655', changes: [{ field: 'messages', value: {
+  const payload = { object: 'whatsapp_business_account', entry: [{ id: WABA_ID, changes: [{ field: 'messages', value: {
     messaging_product: 'whatsapp', metadata: { display_phone_number: '2348019990000', phone_number_id: PHONE_ID },
     contacts: [{ profile: { name: 'Kemi' }, wa_id: customer }],
     messages: [{ from: customer, id: `wamid.in.${run}.${++seq}`, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }],

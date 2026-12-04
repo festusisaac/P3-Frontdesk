@@ -6,6 +6,7 @@ import { AppConfig } from '../config/app-config';
 export interface WaCredentials {
   tenantId: string;
   phoneNumberId: string;
+  wabaId: string | null;
   accessToken: string;
   templatesEnabled: boolean;
   templateLang: string;
@@ -66,6 +67,7 @@ export class WhatsAppClient {
     return {
       tenantId,
       phoneNumberId: i.waPhoneNumberId,
+      wabaId: i.waWabaId,
       accessToken: this.crypto.decrypt(i.waAccessTokenEnc),
       templatesEnabled: i.waTemplatesEnabled,
       templateLang: i.waTemplateLang,
@@ -77,7 +79,7 @@ export class WhatsAppClient {
     try {
       res = await fetch(`${this.base}/${path}`, {
         ...init,
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json', ...init.headers },
         signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {
@@ -151,6 +153,106 @@ export class WhatsAppClient {
           : [],
       },
     });
+  }
+
+  /** Submit a message template to a WhatsApp Business Account for Meta review (§6.5). */
+  createTemplate(
+    accessToken: string,
+    wabaId: string,
+    t: { name: string; language: string; category: string; body: string; example: string[] },
+  ) {
+    return this.call<{ id: string; status?: string; category?: string }>(accessToken, `${wabaId}/message_templates`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: t.name,
+        language: t.language,
+        category: t.category,
+        components: [{ type: 'BODY', text: t.body, ...(t.example.length ? { example: { body_text: [t.example] } } : {}) }],
+      }),
+    });
+  }
+
+  /** Edit a rejected or paused template's body; Meta reviews it again. */
+  editTemplate(accessToken: string, templateId: string, t: { category: string; body: string; example: string[] }) {
+    return this.call<{ success?: boolean }>(accessToken, templateId, {
+      method: 'POST',
+      body: JSON.stringify({
+        category: t.category,
+        components: [{ type: 'BODY', text: t.body, ...(t.example.length ? { example: { body_text: [t.example] } } : {}) }],
+      }),
+    });
+  }
+
+  /** Every template on the account (follows paging; WABAs rarely hold more than a few hundred). */
+  async listTemplates(accessToken: string, wabaId: string) {
+    type Row = { id: string; name: string; language: string; status: string; category?: string; rejected_reason?: string };
+    const all: Row[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const q = new URLSearchParams({ fields: 'id,name,language,status,category,rejected_reason', limit: '100', ...(after ? { after } : {}) });
+      const r = await this.call<{ data?: Row[]; paging?: { cursors?: { after?: string }; next?: string } }>(accessToken, `${wabaId}/message_templates?${q}`);
+      all.push(...(r.data ?? []));
+      after = r.paging?.next ? r.paging.cursors?.after : undefined;
+      if (!after) break;
+    }
+    return all;
+  }
+
+  // ── Embedded Signup onboarding (§16) ──
+
+  /** Exchange the Embedded Signup code (valid 5 minutes) for a business integration system-user token. */
+  exchangeCode(code: string) {
+    const q = new URLSearchParams({ client_id: this.cfg.get('META_APP_ID'), client_secret: this.cfg.get('META_APP_SECRET'), code });
+    return this.call<{ access_token: string; token_type?: string }>('', `oauth/access_token?${q}`);
+  }
+
+  /** Subscribe our app to the business's WABA webhooks (messages, statuses, templates, echoes). */
+  subscribeApp(accessToken: string, wabaId: string) {
+    return this.call<{ success: boolean }>(accessToken, `${wabaId}/subscribed_apps`, { method: 'POST' });
+  }
+
+  /** Register a number for Cloud API with a two-step verification PIN. Not for coexistence numbers. */
+  registerNumber(accessToken: string, phoneNumberId: string, pin: string) {
+    return this.call<{ success: boolean }>(accessToken, `${phoneNumberId}/register`, {
+      method: 'POST',
+      body: JSON.stringify({ messaging_product: 'whatsapp', pin }),
+    });
+  }
+
+  async listPhoneNumbers(accessToken: string, wabaId: string) {
+    const r = await this.call<{ data?: { id: string; display_phone_number?: string; verified_name?: string }[] }>(
+      accessToken,
+      `${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name`,
+    );
+    return r.data ?? [];
+  }
+
+  /** Coexistence: ask Meta to send the WhatsApp Business app's contacts or chat history (once each, within 24 h). */
+  smbSync(accessToken: string, phoneNumberId: string, syncType: 'smb_app_state_sync' | 'history') {
+    return this.call<{ messaging_product?: string; request_id?: string }>(accessToken, `${phoneNumberId}/smb_app_data`, {
+      method: 'POST',
+      body: JSON.stringify({ messaging_product: 'whatsapp', sync_type: syncType }),
+    });
+  }
+
+  // ── Billing: P3 Hub's credit line pays for each business (§16) ──
+
+  /** Solution Partner: share P3 Hub's credit line with the business and attach it to their WABA in one call. */
+  shareCreditLine(systemToken: string, creditLineId: string, wabaId: string, currency: string) {
+    const q = new URLSearchParams({ waba_id: wabaId, waba_currency: currency });
+    return this.call<{ allocation_config_id?: string; waba_id?: string }>(systemToken, `${creditLineId}/whatsapp_credit_sharing_and_attach?${q}`, { method: 'POST' });
+  }
+
+  /** The funding source Meta bills for this WABA (null when no payment method or credit line). */
+  async fundingId(accessToken: string, wabaId: string): Promise<string | null> {
+    const r = await this.call<{ primary_funding_id?: string }>(accessToken, `${wabaId}?fields=primary_funding_id`);
+    return r.primary_funding_id ?? null;
+  }
+
+  /** The credential an allocation shares: must equal the WABA's primary_funding_id. */
+  async allocationCredential(systemToken: string, allocationId: string): Promise<string | null> {
+    const r = await this.call<{ receiving_credential?: { id?: string } }>(systemToken, `${allocationId}?fields=receiving_credential`);
+    return r.receiving_credential?.id ?? null;
   }
 
   /** Verifies a phone number id + token pair; returns the display number. */

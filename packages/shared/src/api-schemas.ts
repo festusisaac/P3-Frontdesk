@@ -64,6 +64,16 @@ export const updateTenantSchema = z.object({
 
 export const deleteTenantSchema = z.object({ confirmSlug: slug });
 
+/** Sent by the web app after the Embedded Signup popup (WA_EMBEDDED_SIGNUP FINISH / FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING) */
+export const embeddedSignupSchema = z.object({
+  code: z.string().min(10).max(2000),
+  wabaId: z.string().regex(/^\d{5,30}$/),
+  /** Not sent for coexistence: we look it up */
+  phoneNumberId: z.string().regex(/^\d{5,30}$/).optional(),
+  businessId: z.string().regex(/^\d{5,30}$/).optional(),
+  mode: z.enum(['cloud', 'coexistence']).default('cloud'),
+});
+export const templateSubmitSchema = z.object({ resubmit: z.boolean().default(false) });
 export const whatsappIntegrationSchema = z.object({
   phoneNumberId: z.string().trim().min(5).max(40),
   wabaId: z.string().trim().min(5).max(40),

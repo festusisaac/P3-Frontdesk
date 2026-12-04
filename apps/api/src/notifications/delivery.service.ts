@@ -9,6 +9,11 @@ import { RE_ENGAGEMENT_CODE, WaInteractive, WhatsAppApiError, WhatsAppClient } f
 import { SmsError, TermiiClient } from './termii.client';
 import type { TemplateName } from './templates';
 import { UsageService } from '../platform/usage.service';
+import { TemplatesService } from '../whatsapp/templates.service';
+import { PAYMENT_ISSUE_CODE, WhatsAppBillingService } from '../whatsapp/billing.service';
+
+/** Template errors that mean "don't try this template again for now" (missing, paused, disabled). */
+const TEMPLATE_UNUSABLE_CODES = new Set([132001, 132015, 132016]);
 
 export type DeliveryChannel = 'wa_text' | 'wa_template' | 'sms';
 
@@ -55,6 +60,8 @@ export class DeliveryService {
     private readonly store: ConversationStore,
     @InjectQueue(QueueName.whatsappOutbound) private readonly outbound: Queue,
     private readonly usage: UsageService,
+    private readonly templates: TemplatesService,
+    private readonly billing: WhatsAppBillingService,
   ) {}
 
   /** Send now; on a transient failure hand the message to the outbound queue for retries. */
@@ -107,11 +114,20 @@ export class DeliveryService {
         }
 
         if (channel === 'wa_template') {
-          if (!cred?.templatesEnabled || !req.template) continue;
+          if (!cred || !req.template || !(await this.templates.isUsable(req.template.name, cred.templateLang))) continue;
           // §16: near the plan's WhatsApp cap, paid templates give way to SMS
           if (channels.includes('sms') && (await this.usage.waNearCap(tenantId))) continue;
           const conv = await this.store.getOrCreateOpen(customer.id, 'whatsapp');
-          const waMessageId = await this.wa.sendTemplate(cred, customer.phoneE164, req.template.name, req.template.params);
+          let waMessageId: string;
+          try {
+            waMessageId = await this.wa.sendTemplate(cred, customer.phoneE164, req.template.name, req.template.params);
+          } catch (err) {
+            // Meta paused, disabled or lost the template: stop using it until the next sync
+            if (err instanceof WhatsAppApiError && err.code !== undefined && TEMPLATE_UNUSABLE_CODES.has(err.code)) {
+              await this.templates.markUnusable(req.template.name, cred.templateLang, err.message);
+            }
+            throw err;
+          }
           const msg = await this.store.addMessage({
             conversationId: conv.id,
             direction: 'out',
@@ -137,6 +153,8 @@ export class DeliveryService {
           continue;
         }
         if (err instanceof WhatsAppApiError && err.code === RE_ENGAGEMENT_CODE) continue;
+        // §16: Meta refused a paid message for lack of funding → flag for P3 Hub, fall through to SMS
+        if (err instanceof WhatsAppApiError && err.code === PAYMENT_ISSUE_CODE) await this.billing.paymentProblem(tenantId, err.message);
         this.logger.warn(`${channel} failed: ${(err as Error).message}`);
       }
     }

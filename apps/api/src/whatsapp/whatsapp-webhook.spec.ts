@@ -22,4 +22,11 @@ describe('WhatsApp webhook helpers', () => {
     expect(firstEventId(wrap({ statuses: [{ id: 'wamid.1', status: 'read' }] }))).toBe('status_wamid.1_read');
     expect(firstEventId({})).toBeUndefined();
   });
+
+  it('keys template updates by id, event and time, so a re-approval is not dropped', () => {
+    const tpl = (event: string, time: number) => ({ entry: [{ id: 'waba', time, changes: [{ field: 'message_template_status_update', value: { event, message_template_id: 77 } }] }] });
+    expect(firstEventId(tpl('APPROVED', 1))).toBe('tpl_77_APPROVED_1');
+    expect(firstEventId(tpl('APPROVED', 2))).not.toBe(firstEventId(tpl('APPROVED', 1)));
+    expect(firstEventId(tpl('APPROVED', 1))).not.toContain(':');
+  });
 });

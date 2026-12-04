@@ -31,6 +31,8 @@ import { TenantContext } from '../common/tenant/tenant-context';
 import { AppConfig } from '../config/app-config';
 import { AuthService } from '../auth/auth.service';
 import { TenantsService } from '../tenants/tenants.service';
+import { TemplatesService } from '../whatsapp/templates.service';
+import { WhatsAppBillingService } from '../whatsapp/billing.service';
 import { currentMonth, UsageService } from './usage.service';
 
 const notFound = (what: string) => new AppError(404, 'NOT_FOUND', `${what} not found`);
@@ -51,6 +53,8 @@ export class PlatformService {
     private readonly usage: UsageService,
     private readonly auth: AuthService,
     private readonly tenants: TenantsService,
+    private readonly templates: TemplatesService,
+    private readonly billing: WhatsAppBillingService,
     private readonly cfg: AppConfig,
     private readonly moduleRef: ModuleRef,
   ) {}
@@ -186,6 +190,7 @@ export class PlatformService {
     const checklist = {
       whatsappConnected: !!(i?.waPhoneNumberId && i.waAccessTokenEnc),
       templatesEnabled: !!i?.waTemplatesEnabled,
+      billingAttached: i?.waBillingStatus === 'attached',
       catalogReady: t.vertical === 'hotel' ? t._count.resources > 0 : t._count.services > 0 && t._count.resources > 0,
       knowledgeBase: t._count.kbArticles > 0,
       ownerJoined: t.memberships.some((m) => m.role === 'owner'),
@@ -218,6 +223,10 @@ export class PlatformService {
         templatesEnabled: i?.waTemplatesEnabled ?? false,
         templateLang: i?.waTemplateLang ?? 'en',
         termiiSenderId: i?.termiiSenderId ?? null,
+        onboardingMode: i?.waOnboardingMode ?? null,
+        connectedAt: i?.waConnectedAt ?? null,
+        billing: { status: i?.waBillingStatus ?? 'none', error: i?.waBillingError ?? null, checkedAt: i?.waBillingCheckedAt ?? null },
+        coexistenceSync: i?.waCoexSync ?? null,
       },
       members: t.memberships.map((m) => ({ id: m.id, role: m.role, onDuty: m.onDuty, createdAt: m.createdAt, user: m.user })),
       invites: t.invites.map((v) => ({ id: v.id, email: v.email, role: v.role, expiresAt: v.expiresAt, createdAt: v.createdAt })),
@@ -347,10 +356,33 @@ export class PlatformService {
     await this.tenantOr404(tenantId);
     await this.prisma.system.tenantIntegrations.updateMany({
       where: { tenantId },
-      data: { waPhoneNumberId: null, waWabaId: null, waAccessTokenEnc: null, waDisplayPhone: null, waTemplatesEnabled: false },
+      data: { waPhoneNumberId: null, waWabaId: null, waAccessTokenEnc: null, waDisplayPhone: null, waTemplatesEnabled: false, waPinEnc: null, waBillingStatus: 'none', waCreditAllocationId: null, waFundingId: null, waBillingError: null, waOnboardingMode: null },
     });
+    await this.prisma.system.waTemplate.deleteMany({ where: { tenantId } });
     await this.audit.log('platform.whatsapp.disconnect', 'tenant_integrations', tenantId, undefined, tenantId);
     return this.getTenant(tenantId);
+  }
+
+  /** A business's reminder templates and Meta's verdict on each (§6.5). */
+  async whatsappTemplates(tenantId: string, action: 'list' | 'sync' | 'submit', resubmit = false) {
+    await this.tenantOr404(tenantId);
+    if (action === 'list') return this.asTenant(tenantId, () => this.templates.list());
+    const r = await this.asTenant(tenantId, () => (action === 'sync' ? this.templates.sync() : this.templates.provision({ resubmit })));
+    await this.audit.log(`platform.whatsapp.templates_${action}`, 'wa_templates', null, { resubmit }, tenantId);
+    return r;
+  }
+
+  /** §16: P3 Hub pays Meta. Overview of every business's billing status. */
+  billingOverview() {
+    return this.billing.overview();
+  }
+
+  /** Attach / re-verify P3 Hub's credit line on one business's WhatsApp account. */
+  async retryBilling(tenantId: string) {
+    await this.tenantOr404(tenantId);
+    const r = await this.billing.ensure(tenantId);
+    await this.audit.log('platform.whatsapp.billing_retry', 'tenant_integrations', tenantId, r, tenantId);
+    return r;
   }
 
   // ── Support sessions ──

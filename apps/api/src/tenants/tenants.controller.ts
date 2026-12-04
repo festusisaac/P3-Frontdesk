@@ -1,7 +1,9 @@
 import { Body, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import {
   deleteTenantSchema,
+  embeddedSignupSchema,
   inviteSchema,
+  templateSubmitSchema,
   updateMemberSchema,
   updateTenantSchema,
   whatsappIntegrationSchema,
@@ -9,6 +11,10 @@ import {
 import { RequirePermissions } from '../common/auth/auth.guards';
 import { AdminController, ZodPipe } from '../common/http';
 import { TenantsService } from './tenants.service';
+import { TemplatesService } from '../whatsapp/templates.service';
+import { WhatsAppOnboardingService } from '../whatsapp/onboarding.service';
+import { Throttle } from '@nestjs/throttler';
+import { z } from 'zod';
 
 @AdminController('tenant')
 export class TenantController {
@@ -35,7 +41,49 @@ export class TenantController {
 
 @AdminController('integrations')
 export class IntegrationsController {
-  constructor(private readonly tenants: TenantsService) {}
+  constructor(
+    private readonly tenants: TenantsService,
+    private readonly templates: TemplatesService,
+    private readonly onboarding: WhatsAppOnboardingService,
+  ) {}
+
+  /** What the web app needs to open Meta's Embedded Signup popup (no secrets) */
+  @Get('whatsapp/signup-config')
+  @RequirePermissions('manageIntegrations')
+  signupConfig() {
+    return this.onboarding.signupConfig();
+  }
+
+  /** Finish Embedded Signup: { code, wabaId, phoneNumberId?, businessId?, mode } from the popup */
+  @Post('whatsapp/embedded-signup')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @RequirePermissions('manageIntegrations')
+  embeddedSignup(@Body(new ZodPipe(embeddedSignupSchema)) body: z.infer<typeof embeddedSignupSchema>) {
+    return this.onboarding.complete(body);
+  }
+
+  /** Reminder templates and Meta's review status (§6.5) */
+  @Get('whatsapp/templates')
+  @RequirePermissions('manageIntegrations')
+  listTemplates() {
+    return this.templates.list();
+  }
+
+  @Post('whatsapp/templates/sync')
+  @HttpCode(200)
+  @RequirePermissions('manageIntegrations')
+  syncTemplates() {
+    return this.templates.sync();
+  }
+
+  /** Submit missing templates; with resubmit=true also edit + resubmit rejected or paused ones */
+  @Post('whatsapp/templates/submit')
+  @HttpCode(200)
+  @RequirePermissions('manageIntegrations')
+  submitTemplates(@Body(new ZodPipe(templateSubmitSchema)) body: { resubmit: boolean }) {
+    return this.templates.provision({ resubmit: body.resubmit });
+  }
 
   @Put('whatsapp')
   @RequirePermissions('manageIntegrations')

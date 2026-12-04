@@ -32,6 +32,9 @@ import { IntegrationsController, TeamController, TenantController } from './tena
 import { TenantsService } from './tenants/tenants.service';
 import { InboundService } from './whatsapp/inbound.service';
 import { WhatsAppClient } from './whatsapp/whatsapp.client';
+import { TemplatesService } from './whatsapp/templates.service';
+import { WhatsAppBillingService } from './whatsapp/billing.service';
+import { WhatsAppOnboardingService } from './whatsapp/onboarding.service';
 
 /**
  * Every domain service from §3 (auth, tenants, catalog, knowledge, customers, conversations,
@@ -48,6 +51,9 @@ export const DOMAIN_PROVIDERS = [
   ConversationStore,
   HandoffService,
   WhatsAppClient,
+  TemplatesService,
+  WhatsAppBillingService,
+  WhatsAppOnboardingService,
   InboundService,
   TermiiClient,
   DeliveryService,

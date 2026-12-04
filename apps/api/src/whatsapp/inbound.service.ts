@@ -16,6 +16,8 @@ import { CustomersService } from '../customers/customers.service';
 import { DeliveryService } from '../notifications/delivery.service';
 import { WhatsAppClient } from './whatsapp.client';
 import { UsageService } from '../platform/usage.service';
+import { TemplateStatusEvent, TemplatesService } from './templates.service';
+import { WhatsAppOnboardingService } from './onboarding.service';
 
 const UNSUPPORTED_REPLY = "Thanks! For now I can only understand text and voice notes. Please type your message or send a voice note.";
 const VOICE_FAIL_REPLY = "Sorry, I couldn't hear that voice note clearly. Please type your message or send it again.";
@@ -89,12 +91,28 @@ export class InboundService {
     private readonly delivery: DeliveryService,
     @InjectQueue(QueueName.stt) private readonly sttQueue: Queue,
     private readonly usage: UsageService,
+    private readonly templates: TemplatesService,
+    private readonly onboarding: WhatsAppOnboardingService,
   ) {}
 
   /** One webhook payload may hold several entries / changes / messages. */
-  async handleEvent(body: { entry?: { changes?: { field?: string; value?: WaValue }[] }[] }) {
+  async handleEvent(body: { entry?: { id?: string; changes?: { field?: string; value?: WaValue }[] }[] }) {
     for (const entry of body.entry ?? []) {
       for (const change of entry.changes ?? []) {
+        // Account lifecycle (Embedded Signup, offboarding, bans) and coexistence sync progress
+        if (change.field === 'account_update' && change.value) {
+          await this.onboarding.handleAccountUpdate(entry.id ?? '', change.value as never);
+          continue;
+        }
+        if ((change.field === 'history' || change.field === 'smb_app_state_sync') && change.value) {
+          await this.onboarding.handleCoexSync(entry.id ?? '', change.field, change.value as never);
+          continue;
+        }
+        // Template review results are per WhatsApp Business Account (entry.id), not per number
+        if ((change.field === 'message_template_status_update' || change.field === 'template_category_update') && entry.id && change.value) {
+          await this.templates.applyWebhook(entry.id, change.field, change.value as unknown as TemplateStatusEvent);
+          continue;
+        }
         const value = change.value;
         const phoneNumberId = value?.metadata?.phone_number_id;
         if (!value || !phoneNumberId) continue;

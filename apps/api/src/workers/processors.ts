@@ -11,6 +11,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { QueueService } from '../queue/queue.service';
 import { InboundService } from '../whatsapp/inbound.service';
 import { UsageService } from '../platform/usage.service';
+import { TemplatesService } from '../whatsapp/templates.service';
+import { WhatsAppBillingService } from '../whatsapp/billing.service';
 
 /**
  * One processor per BullMQ queue (§10.3). Tenant-scoped work runs inside
@@ -96,11 +98,15 @@ export class MaintenanceProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly usage: UsageService,
+    private readonly templates: TemplatesService,
+    private readonly billing: WhatsAppBillingService,
   ) {
     super();
   }
   async process(job: Job) {
     if (job.name === 'usage-check') return this.usage.checkThresholds();
+    if (job.name === 'template-sync') return this.templates.syncAllOpen();
+    if (job.name === 'billing-check') return this.billing.checkOpen();
     const now = new Date();
     const db = this.prisma.system;
     const [voice, chats, events, tokens, notes, invites] = await Promise.all([
@@ -131,6 +137,8 @@ export class JobSchedulers implements OnApplicationBootstrap {
   async onApplicationBootstrap() {
     await this.reminders.upsertJobScheduler('reminders-every-minute', { every: 60_000 }, { name: 'tick' });
     await this.maintenance.upsertJobScheduler('maintenance-daily', { pattern: '0 3 * * *', tz: 'Africa/Lagos' }, { name: 'daily' });
+    await this.maintenance.upsertJobScheduler('template-sync-hourly', { pattern: '20 * * * *', tz: 'Africa/Lagos' }, { name: 'template-sync' });
+    await this.maintenance.upsertJobScheduler('billing-check-hourly', { pattern: '35 * * * *', tz: 'Africa/Lagos' }, { name: 'billing-check' });
     await this.maintenance.upsertJobScheduler('usage-check-hourly', { pattern: '5 * * * *', tz: 'Africa/Lagos' }, { name: 'usage-check' });
   }
 }

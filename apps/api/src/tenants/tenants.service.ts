@@ -11,6 +11,8 @@ import { TenantContext } from '../common/tenant/tenant-context';
 import { AppConfig } from '../config/app-config';
 import { WhatsAppApiError, WhatsAppClient } from '../whatsapp/whatsapp.client';
 import { AccessStatusService } from '../common/auth/access-status.service';
+import { TemplatesService } from '../whatsapp/templates.service';
+import { WhatsAppBillingService } from '../whatsapp/billing.service';
 
 /** Business profile, settings, integrations and team (§5, §12 Admin). */
 @Injectable()
@@ -22,6 +24,8 @@ export class TenantsService {
     private readonly audit: AuditService,
     private readonly cfg: AppConfig,
     private readonly access: AccessStatusService,
+    private readonly templates: TemplatesService,
+    private readonly billing: WhatsAppBillingService,
   ) {}
 
   async get() {
@@ -41,6 +45,10 @@ export class TenantsService {
         waTemplatesEnabled: i?.waTemplatesEnabled ?? false,
         waTemplateLang: i?.waTemplateLang ?? 'en',
         termiiSenderId: i?.termiiSenderId ?? null,
+        onboardingMode: i?.waOnboardingMode ?? null,
+        connectedAt: i?.waConnectedAt ?? null,
+        billing: { status: i?.waBillingStatus ?? 'none', error: i?.waBillingError ?? null, checkedAt: i?.waBillingCheckedAt ?? null },
+        coexistenceSync: i?.waCoexSync ?? null,
       },
       publicUrl: `${this.cfg.get('APP_URL')}/b/${tenant.slug}`,
     };
@@ -71,7 +79,7 @@ export class TenantsService {
     await this.access.invalidateTenant(id);
   }
 
-  /** PUT /admin/integrations/whatsapp — verify with Meta, store the token encrypted, optional test send. */
+  /** PUT /admin/integrations/whatsapp — manual connection (pasted token, pilots): verify with Meta, then connect. */
   async saveWhatsApp(input: z.infer<typeof whatsappIntegrationSchema>) {
     const tenantId = TenantContext.requireTenantId();
     const existing = await this.prisma.db.tenantIntegrations.findUnique({ where: { tenantId } });
@@ -86,20 +94,58 @@ export class TenantsService {
       const msg = err instanceof WhatsAppApiError ? err.message : 'Could not reach Meta';
       throw new AppError(400, 'WHATSAPP_VERIFY_FAILED', `Meta rejected these details: ${msg}`);
     }
+    return this.connectWhatsApp({
+      phoneNumberId: input.phoneNumberId,
+      wabaId: input.wabaId,
+      accessToken: token,
+      displayPhone: display,
+      mode: existing?.waOnboardingMode && input.accessToken === undefined ? existing.waOnboardingMode : 'manual',
+      templatesEnabled: input.templatesEnabled,
+      templateLang: input.templateLang,
+      termiiSenderId: input.termiiSenderId,
+      testTo: input.testTo,
+    });
+  }
 
-    const owner = await this.prisma.system.tenantIntegrations.findUnique({ where: { waPhoneNumberId: input.phoneNumberId } });
+  /**
+   * Store a verified WhatsApp connection (manual or Embedded Signup): one number per business,
+   * token encrypted, then submit the reminder templates (§6.5) and set up P3 Hub billing (§16).
+   */
+  async connectWhatsApp(c: {
+    phoneNumberId: string;
+    wabaId: string;
+    accessToken: string;
+    displayPhone?: string | null;
+    mode: string;
+    businessId?: string | null;
+    pinEnc?: string | null;
+    templatesEnabled?: boolean;
+    templateLang?: string;
+    termiiSenderId?: string | null;
+    testTo?: string;
+  }) {
+    const tenantId = TenantContext.requireTenantId();
+    const existing = await this.prisma.db.tenantIntegrations.findUnique({ where: { tenantId } });
+    const owner = await this.prisma.system.tenantIntegrations.findUnique({ where: { waPhoneNumberId: c.phoneNumberId } });
     if (owner && owner.tenantId !== tenantId) {
       throw new AppError(409, 'CONFLICT', 'This WhatsApp number is already connected to another business');
     }
+    const newWaba = !!existing?.waWabaId && existing.waWabaId !== c.wabaId;
 
     const data = {
-      waPhoneNumberId: input.phoneNumberId,
-      waWabaId: input.wabaId,
-      waAccessTokenEnc: this.crypto.encrypt(token),
-      waDisplayPhone: display ? `+${display.replace(/\D/g, '')}` : null,
-      ...(input.templatesEnabled !== undefined ? { waTemplatesEnabled: input.templatesEnabled } : {}),
-      ...(input.templateLang ? { waTemplateLang: input.templateLang } : {}),
-      ...(input.termiiSenderId !== undefined ? { termiiSenderId: input.termiiSenderId } : {}),
+      waPhoneNumberId: c.phoneNumberId,
+      waWabaId: c.wabaId,
+      waAccessTokenEnc: this.crypto.encrypt(c.accessToken),
+      waDisplayPhone: c.displayPhone ? `+${c.displayPhone.replace(/\D/g, '')}` : null,
+      waOnboardingMode: c.mode,
+      waConnectedAt: new Date(),
+      ...(c.businessId !== undefined ? { waBusinessId: c.businessId } : {}),
+      ...(c.pinEnc !== undefined ? { waPinEnc: c.pinEnc } : {}),
+      // A new WABA has its own templates and needs its own credit-line attachment
+      ...(newWaba ? { waCreditAllocationId: null, waFundingId: null, waBillingStatus: 'none', waBillingError: null, waCoexSync: Prisma.DbNull } : {}),
+      ...(c.templatesEnabled !== undefined ? { waTemplatesEnabled: c.templatesEnabled } : {}),
+      ...(c.templateLang ? { waTemplateLang: c.templateLang } : {}),
+      ...(c.termiiSenderId !== undefined ? { termiiSenderId: c.termiiSenderId } : {}),
     };
     await this.prisma.db.tenantIntegrations.upsert({
       where: { tenantId },
@@ -107,19 +153,29 @@ export class TenantsService {
       create: data as Prisma.TenantIntegrationsUncheckedCreateInput,
     });
     await this.prisma.system.tenant.updateMany({ where: { id: tenantId, status: 'onboarding' }, data: { status: 'active' } });
-    await this.audit.log('integration.whatsapp.save', 'tenant_integrations', tenantId, { phoneNumberId: input.phoneNumberId, wabaId: input.wabaId });
+    if (newWaba) await this.templates.reset();
+    await this.audit.log('integration.whatsapp.save', 'tenant_integrations', tenantId, { phoneNumberId: c.phoneNumberId, wabaId: c.wabaId, mode: c.mode });
 
     let testSend: { ok: boolean; error?: string } | undefined;
-    if (input.testTo) {
+    if (c.testTo) {
       try {
         const cred = await this.wa.credentials(tenantId);
-        await this.wa.sendText(cred!, input.testTo, '✅ Your P3 FrontDesk WhatsApp connection works.');
+        await this.wa.sendText(cred!, c.testTo, '✅ Your P3 FrontDesk WhatsApp connection works.');
         testSend = { ok: true };
       } catch (err) {
         testSend = { ok: false, error: (err as Error).message };
       }
     }
-    return { ...(await this.get()).integrations, testSend };
+    // §16: P3 Hub pays — attach our credit line before any paid template goes out
+    const billing = await this.billing.ensure(tenantId);
+    // §6.5: submit the five reminder templates to Meta right away (approval usually takes minutes)
+    let templates: Awaited<ReturnType<TemplatesService['provision']>> | { error: string };
+    try {
+      templates = await this.templates.provision();
+    } catch (err) {
+      templates = { error: (err as Error).message };
+    }
+    return { ...(await this.get()).integrations, testSend, billing, templates };
   }
 
   // ── Team ──

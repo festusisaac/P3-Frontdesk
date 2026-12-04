@@ -188,6 +188,7 @@ model Tenant {
   internalNotes   String?   @map("internal_notes")
 
   planRef              Plan                @relation(fields: [plan], references: [code], onUpdate: Cascade)
+  waTemplates          WaTemplate[]
 
   settings             TenantSettings?
   integrations         TenantIntegrations?
@@ -255,13 +256,28 @@ model TenantIntegrations {
   waAccessTokenEnc  String?  @map("wa_access_token_enc")
   waDisplayPhone    String?  @map("wa_display_phone")
   termiiSenderId    String?  @map("termii_sender_id")
-  /// Set once the utility templates (§6.5) are approved in Meta Business Manager
+  /// Templates usable: kept in sync with wa_templates approvals (§6.5); manual switch when none are tracked
   waTemplatesEnabled Boolean @default(false) @map("wa_templates_enabled")
   waTemplateLang    String   @default("en") @map("wa_template_lang")
+  /// manual (pasted token) | embedded (Embedded Signup, Cloud API number) | coexistence (also on the WhatsApp Business app)
+  waOnboardingMode  String?  @map("wa_onboarding_mode")
+  waBusinessId      String?  @map("wa_business_id")
+  /// Two-step verification PIN set when we registered the number (encrypted)
+  waPinEnc          String?  @map("wa_pin_enc")
+  waConnectedAt     DateTime? @map("wa_connected_at") @db.Timestamptz(3)
+  /// P3 Hub pays Meta (§16): none | pending | attached | failed | not_configured
+  waBillingStatus   String   @default("none") @map("wa_billing_status")
+  waCreditAllocationId String? @map("wa_credit_allocation_id")
+  waFundingId       String?  @map("wa_funding_id")
+  waBillingError    String?  @map("wa_billing_error")
+  waBillingCheckedAt DateTime? @map("wa_billing_checked_at") @db.Timestamptz(3)
+  /// Coexistence: smb_app_data sync requests (contacts, history) and their request ids
+  waCoexSync        Json?    @map("wa_coex_sync")
   updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  @@index([waWabaId])
   @@map("tenant_integrations")
 }
 
@@ -675,6 +691,31 @@ model QueueTicket {
   @@unique([tenantId, queueDate, ticketNo])
   @@index([tenantId, status, joinedAt])
   @@map("queue_tickets")
+}
+
+/// The tenant's WhatsApp message templates as Meta sees them (§6.5). Submitted automatically when
+/// WhatsApp is connected; status arrives by webhook (message_template_status_update) and hourly sync.
+model WaTemplate {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  name           String
+  language       String
+  category       String    @default("UTILITY")
+  /// Meta's status as-is: PENDING, APPROVED, REJECTED, PAUSED, DISABLED, IN_APPEAL, …; NOT_SUBMITTED / SUBMIT_FAILED are ours
+  status         String    @default("NOT_SUBMITTED")
+  metaTemplateId String?   @map("meta_template_id")
+  body           String
+  rejectedReason String?   @map("rejected_reason")
+  submittedAt    DateTime? @map("submitted_at") @db.Timestamptz(3)
+  lastSyncedAt   DateTime? @map("last_synced_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, name, language])
+  @@index([metaTemplateId])
+  @@map("wa_templates")
 }
 
 model Notification {
