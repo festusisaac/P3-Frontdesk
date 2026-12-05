@@ -1,5 +1,7 @@
-import { Placeholder } from '@/components/placeholder';
+import { redirect } from 'next/navigation';
 
-export default function Page() {
-  return <Placeholder title="Services" spec="Services or room types with real prices and photos." phase="Phase 4" />;
+/** Services are listed on the business home page. */
+export default async function ServicesRedirect({ params }: { params: Promise<{ tenantSlug: string }> }) {
+  const { tenantSlug } = await params;
+  redirect(`/b/${tenantSlug}`);
 }

@@ -1,31 +1,78 @@
 @import 'tailwindcss';
 
-/* shadcn/ui-compatible design tokens. Tenants override --brand on the public portal (§11.3). */
-:root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --border: oklch(0.922 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --brand: oklch(0.55 0.17 150);
-  --radius: 0.625rem;
+/*
+ * P3 Consulting brand tokens.
+ * Type scale: three sizes only (sm 13px, base 15px, display 32px), so no screen can use a fourth.
+ * Green #5A8410 is 4.4:1 on white: large numbers, bars, icons and active marks only, never small text.
+ */
+@theme {
+  --text-*: initial;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.45;
+  --text-base: 15px;
+  --text-base--line-height: 1.5;
+  --text-display: 32px;
+  --text-display--line-height: 1.1;
+
+  --font-sans: var(--font-inter), Inter, Arial, sans-serif;
+  --font-heading: var(--font-oswald), Oswald, 'Arial Narrow', sans-serif;
+
+  --color-page: #f4f5ef;
+  --color-card: #ffffff;
+  --color-line: #e3e5dc;
+  --color-line-soft: #eeefe8;
+  --color-field: #8a8e80;
+  --color-ink: #0d0d0d;
+  --color-ink-soft: #4a4d45;
+  --color-green: #5a8410;
+  --color-deep: #2f4a05;
+  --color-leaf: #dce8c4;
+  --color-leaf-line: #c9daa9;
+  --color-danger: #8a2a1a;
+  --color-danger-tint: #f7e4df;
+  --color-stone: #ecede6;
+  --color-stone-ink: #3a3d35;
+  --color-night: #1c1c1c;
+  --color-night-line: #2e2e2e;
+  --color-night-ink: #c9ccc2;
+  --color-night-active: #1f2a10;
+
+  --radius-card: 12px;
+  --radius-control: 8px;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-border: var(--border);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-brand: var(--brand);
-  --radius-lg: var(--radius);
+html {
+  background: var(--color-page);
+  color: var(--color-ink);
 }
-
 body {
-  background: var(--background);
-  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+}
+
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 2px solid var(--color-deep);
+  outline-offset: 2px;
+}
+.on-dark :focus-visible {
+  outline-color: var(--color-leaf);
+}
+
+/* The brand's slanted bar */
+.slant {
+  display: inline-block;
+  transform: skewX(-20deg);
+  background: var(--color-green);
+}
+
+dialog::backdrop {
+  background: rgb(13 13 13 / 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
