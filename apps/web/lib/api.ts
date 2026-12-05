@@ -103,7 +103,11 @@ async function doRefresh(): Promise<Session | null> {
 
 let refreshing: Promise<Session | null> | null = null;
 export function refreshSession(): Promise<Session | null> {
-  if (supportMode) return Promise.resolve(null);
+  if (supportMode) {
+    // The support token has expired (there is no refresh cookie for it): fall back to the admin's own login.
+    supportMode = false;
+    sessionStorage.removeItem('p3-support');
+  }
   refreshing ??= (async () => {
     try {
       if (typeof navigator !== 'undefined' && navigator.locks) return await navigator.locks.request('p3-refresh', doRefresh);

@@ -34,7 +34,7 @@ export function BookingChip({ status }: { status: string }) {
 const TENANT: Record<string, [string, ChipTone]> = {
   active: ['Active', 'good'],
   onboarding: ['Setting up', 'neutral'],
-  suspended: ['Suspended', 'bad'],
+  suspended: ['Suspended', 'dark'],
 };
 export function TenantChip({ status }: { status: string }) {
   const [label, tone] = TENANT[status] ?? [status, 'neutral'];

@@ -197,6 +197,33 @@ function SidebarBody({ session, items, onNavigate }: { session: Session; items: 
   );
 }
 
+/** Shown on every page of a P3 Hub support tab, so nobody forgets whose business they are in. */
+function SupportBanner({ session }: { session: Session }) {
+  const { logout } = useAuth();
+  const router = useRouter();
+  const ends = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(session.support!.expiresAt));
+  return (
+    <div role="status" className="on-dark mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] bg-deep px-4 py-3 text-white">
+      <span className="flex items-center gap-2 text-base">
+        <ShieldCheck className="size-5 shrink-0 text-leaf" strokeWidth={2} aria-hidden />
+        <span>
+          <strong>P3 Hub support session</strong> in {session.tenant?.name}. Every change is recorded. Ends at {ends}.
+        </span>
+      </span>
+      <Button
+        variant="on-dark"
+        size="sm"
+        onClick={async () => {
+          await logout();
+          router.replace('/admin');
+        }}
+      >
+        End support session
+      </Button>
+    </div>
+  );
+}
+
 /** Black left sidebar on laptops and tablets; a top bar with a menu drawer on phones. */
 export function StaffShell({ session, children }: { session: Session; children: ReactNode }) {
   const badges = useBadges(!!session.tenant);
@@ -239,6 +266,7 @@ export function StaffShell({ session, children }: { session: Session; children: 
         <SidebarBody session={session} items={items} />
       </aside>
       <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
+        {session.support && <SupportBanner session={session} />}
         {children}
       </main>
     </div>
