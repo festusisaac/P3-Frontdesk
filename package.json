@@ -20,7 +20,7 @@
     "tunnel": "node infra/scripts/dev-tunnel.mjs"
   },
   "devDependencies": {
-    "turbo": "^2.11.13",
+    "turbo": "^2.11.14",
     "typescript": "~5.9.3"
   },
   "pnpm": {
