@@ -66,7 +66,7 @@
     "date-fns": "^4",
     "date-fns-tz": "^3",
     "express-basic-auth": "^1.2.1",
-    "helmet": "^8.3.0",
+    "helmet": "^8.3.1",
     "ioredis": "^5",
     "nestjs-pino": "^4",
     "pino": "^10.4.0",
